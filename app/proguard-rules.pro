@@ -1,0 +1,1 @@
+-keep class com.goalarchive.app.data.db.** { *; }

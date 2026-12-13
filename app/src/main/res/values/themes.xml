@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.GoalArchive" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/royal_navy</item>
+    </style>
+</resources>
