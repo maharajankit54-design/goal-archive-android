@@ -275,7 +275,12 @@ data class AppSettingsEntity(
     val fontScale: Float = 1.0f,
     val githubRepoOwner: String = "",
     val githubRepoName: String = "",
-    val lastBackupTimestamp: Long = 0L
+    val lastBackupTimestamp: Long = 0L,
+    val dailyCommittedTargetMinutes: Int = 600,
+    val dailySleepTargetMinutes: Int = 480,
+    val idleCheckInIntervalMinutes: Int = 60,
+    val unansweredIdlePingCount: Int = 0,
+    val upcomingRoutineAlertEnabled: Boolean = true
 )
 
 @Entity(tableName = "audit_logs")
@@ -332,4 +337,77 @@ data class RuleCheckLogEntity(
     val date: String,
     val isChecked: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+
+@Entity(tableName = "routine_items")
+data class RoutineItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val category: String = "साधना / कार्य",
+    val mode: String = "TIMER", // TIMER or QUICK_TICK
+    val colorHex: Long = 0xFFD4AF37,
+    val targetMinutes: Int = 60,
+    val preferredStartMinute: Int? = null, // Minutes from midnight (e.g., 360 = 6:00 AM)
+    val activeDaysMask: Int = 127,
+    val sortOrder: Int = 0,
+    val isPaused: Boolean = false,
+    val isArchived: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "routine_daily_logs",
+    foreignKeys = [
+        ForeignKey(
+            entity = RoutineItemEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["routineItemId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["routineItemId", "date"], unique = true),
+        Index(value = ["date"])
+    ]
+)
+data class RoutineDailyLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val routineItemId: Long,
+    val date: String,
+    val targetMinutesSnapshot: Int = 60,
+    val actualSeconds: Long = 0L,
+    val bonusSeconds: Long = 0L,
+    val carryOverCompletedSeconds: Long = 0L,
+    val isQuickTickDone: Boolean = false,
+    val status: String = "PENDING", // PENDING, PARTIAL, COMPLETED, MISSED
+    val missedReason: String = "",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "active_routine_timer")
+data class ActiveRoutineTimerEntity(
+    @PrimaryKey val id: Int = 1,
+    val routineItemId: Long,
+    val routineTitle: String,
+    val targetDate: String,
+    val targetSeconds: Long,
+    val isCarryOverMode: Boolean = false,
+    val startedAtEpochMillis: Long = System.currentTimeMillis(),
+    val accumulatedSeconds: Long = 0L,
+    val isPaused: Boolean = false
+)
+
+@Entity(
+    tableName = "idle_checkin_logs",
+    indices = [Index(value = ["date"])]
+)
+data class IdleCheckInLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val date: String,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val durationMinutes: Int = 60,
+    val activityTag: String,
+    val note: String = ""
 )

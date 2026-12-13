@@ -13,6 +13,24 @@ interface GoalDao {
 
     @Update
     suspend fun updateGoal(goal: GoalEntity)
+
+    @Delete
+    suspend fun deleteGoal(goal: GoalEntity)
+
+    @Query("SELECT * FROM goal_milestones ORDER BY id ASC")
+    fun observeAllMilestones(): Flow<List<GoalMilestoneEntity>>
+
+    @Query("SELECT * FROM goal_milestones WHERE goalId = :goalId ORDER BY id ASC")
+    suspend fun getMilestonesForGoalOnce(goalId: Long): List<GoalMilestoneEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMilestone(milestone: GoalMilestoneEntity): Long
+
+    @Update
+    suspend fun updateMilestone(milestone: GoalMilestoneEntity)
+
+    @Delete
+    suspend fun deleteMilestone(milestone: GoalMilestoneEntity)
 }
 
 @Dao
@@ -55,6 +73,9 @@ interface DailyRuleDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCheckItem(item: RuleCheckItemEntity): Long
+
+    @Update
+    suspend fun updateCheckItem(item: RuleCheckItemEntity)
 
     @Delete
     suspend fun deleteCheckItem(item: RuleCheckItemEntity)
@@ -134,6 +155,12 @@ interface TaskDao {
     @Insert
     suspend fun insertTask(task: TaskEntity): Long
 
+    @Update
+    suspend fun updateTask(task: TaskEntity)
+
+    @Delete
+    suspend fun deleteTask(task: TaskEntity)
+
     @Query("SELECT * FROM task_logs WHERE date = :date")
     fun observeLogsForDate(date: String): Flow<List<TaskLogEntity>>
 
@@ -211,4 +238,65 @@ interface ReviewAndSettingsDao {
 
     @Insert
     suspend fun insertAuditLog(log: AuditLogEntity)
+}
+
+
+@Dao
+interface RoutineDao {
+    @Query("SELECT * FROM routine_items WHERE isArchived = 0 ORDER BY sortOrder ASC, id ASC")
+    fun observeActiveRoutines(): Flow<List<RoutineItemEntity>>
+
+    @Query("SELECT * FROM routine_items WHERE isArchived = 0 ORDER BY sortOrder ASC, id ASC")
+    suspend fun getActiveRoutinesOnce(): List<RoutineItemEntity>
+
+    @Query("SELECT * FROM routine_items WHERE id = :id LIMIT 1")
+    suspend fun getRoutineById(id: Long): RoutineItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertRoutine(item: RoutineItemEntity): Long
+
+    @Update
+    suspend fun updateRoutine(item: RoutineItemEntity)
+
+    @Delete
+    suspend fun deleteRoutine(item: RoutineItemEntity)
+
+    @Query("SELECT * FROM routine_daily_logs WHERE date = :date")
+    fun observeLogsForDate(date: String): Flow<List<RoutineDailyLogEntity>>
+
+    @Query("SELECT * FROM routine_daily_logs WHERE date = :date")
+    suspend fun getLogsForDateOnce(date: String): List<RoutineDailyLogEntity>
+
+    @Query("SELECT * FROM routine_daily_logs ORDER BY date DESC")
+    fun observeAllLogs(): Flow<List<RoutineDailyLogEntity>>
+
+    @Query("SELECT * FROM routine_daily_logs WHERE routineItemId = :itemId AND date = :date LIMIT 1")
+    suspend fun getLogOnce(itemId: Long, date: String): RoutineDailyLogEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLog(log: RoutineDailyLogEntity): Long
+
+    @Query("SELECT * FROM active_routine_timer WHERE id = 1 LIMIT 1")
+    fun observeActiveTimer(): Flow<ActiveRoutineTimerEntity?>
+
+    @Query("SELECT * FROM active_routine_timer WHERE id = 1 LIMIT 1")
+    suspend fun getActiveTimerOnce(): ActiveRoutineTimerEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveActiveTimer(timer: ActiveRoutineTimerEntity)
+
+    @Query("DELETE FROM active_routine_timer")
+    suspend fun clearActiveTimer()
+
+    @Query("SELECT * FROM idle_checkin_logs WHERE date = :date ORDER BY timestampMillis DESC")
+    fun observeIdleLogsForDate(date: String): Flow<List<IdleCheckInLogEntity>>
+
+    @Query("SELECT * FROM idle_checkin_logs ORDER BY timestampMillis DESC")
+    fun observeAllIdleLogs(): Flow<List<IdleCheckInLogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIdleLog(log: IdleCheckInLogEntity): Long
+
+    @Delete
+    suspend fun deleteIdleLog(log: IdleCheckInLogEntity)
 }

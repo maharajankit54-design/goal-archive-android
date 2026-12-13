@@ -90,6 +90,7 @@ fun RulesScreen(vm: MainViewModel) {
 
     var selectedFilter by remember { mutableStateOf("ALL") } // ALL, PENDING, DONE, MISSED
     var showAddSheet by remember { mutableStateOf(false) }
+    var showQuickCheckIn by remember { mutableStateOf(false) }
     var editingRule by remember { mutableStateOf<DailyRuleEntity?>(null) }
 
     val logByRuleId = remember(ruleLogs) { ruleLogs.associateBy { it.ruleId } }
@@ -101,6 +102,7 @@ fun RulesScreen(vm: MainViewModel) {
     val missedCount = activeNonPaused.count { logByRuleId[it.id]?.status == TaskStatus.MISSED.name }
     val pendingCount = (activeNonPaused.size - doneCount - missedCount).coerceAtLeast(0)
     val progressRatio = if (activeNonPaused.isEmpty()) 0f else doneCount.toFloat() / activeNonPaused.size.toFloat()
+    val sevenDayScore = vm.calculateSevenDayConsistency(selectedDate)
 
     // Calendar indicator sets
     val activeRuleCount = activeNonPaused.size.coerceAtLeast(1)
@@ -114,8 +116,9 @@ fun RulesScreen(vm: MainViewModel) {
         full to partial
     }
 
+    val slotOrder = remember { mapOf("MORNING" to 0, "AFTERNOON" to 1, "EVENING" to 2, "NIGHT" to 3, "ANYTIME" to 4) }
     val filteredRules = remember(rules, logByRuleId, selectedFilter) {
-        rules.filter { rule ->
+        rules.sortedBy { slotOrder[it.timeSlot] ?: 5 }.filter { rule ->
             val st = TaskStatus.fromString(logByRuleId[rule.id]?.status)
             when (selectedFilter) {
                 "DONE" -> st == TaskStatus.OK
@@ -198,6 +201,17 @@ fun RulesScreen(vm: MainViewModel) {
                                 StatPillTile("$doneCount", "पूर्ण ✓", StatusOkGreen, Modifier.weight(1f))
                                 StatPillTile("$pendingCount", "बाकी", StatusPendingAmber, Modifier.weight(1f))
                                 StatPillTile("$missedCount", "छूटे ✗", StatusMissedRed, Modifier.weight(1f))
+                            }
+                            Text("7-दिवसीय नियमितता स्कोर: $sevenDayScore%", style = MaterialTheme.typography.labelMedium, color = tokens.accentGold, fontWeight = FontWeight.SemiBold)
+                            if (pendingCount > 0) {
+                                FilledTonalButton(
+                                    onClick = { showQuickCheckIn = true },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(Icons.Default.FastForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("30-सेकंड चेक-इन ($pendingCount बाकी)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                             if (pendingCount > 0 || missedCount > 0) {
                                 Text(
@@ -304,6 +318,10 @@ fun RulesScreen(vm: MainViewModel) {
                         subItems = subItems,
                         checkedItemIds = checkedItemIds,
                         streak = streak,
+                        last7Days = vm.getLast7DayStatusesForRule(rule.id, selectedDate),
+                        missedNote = logByRuleId[rule.id]?.note.orEmpty(),
+                        onSetMissedReason = { reason -> scope.launch { vm.repo.setRuleMissedNote(rule.id, selectedDate, reason) } },
+                        onEditSubItem = { item, newTitle -> scope.launch { vm.repo.updateRuleCheckItem(item, newTitle) } },
                         onSetStatus = { newStatus ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             scope.launch { vm.repo.setRuleStatusWithSubItems(rule.id, selectedDate, newStatus) }
@@ -350,6 +368,21 @@ fun RulesScreen(vm: MainViewModel) {
         )
     }
 
+    if (showQuickCheckIn) {
+        val pendingList = activeNonPaused.filter {
+            val st = TaskStatus.fromString(logByRuleId[it.id]?.status)
+            st != TaskStatus.OK && st != TaskStatus.MISSED
+        }
+        QuickCheckInDialog(
+            pendingRules = pendingList,
+            onMark = { rule, status ->
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                scope.launch { vm.repo.setRuleStatusWithSubItems(rule.id, selectedDate, status) }
+            },
+            onDismiss = { showQuickCheckIn = false }
+        )
+    }
+
     editingRule?.let { ruleToEdit ->
         AddOrEditRuleSheet(
             initialRule = ruleToEdit,
@@ -374,6 +407,10 @@ fun RuleExpandableCard(
     subItems: List<RuleCheckItemEntity>,
     checkedItemIds: Set<Long>,
     streak: Int,
+    last7Days: List<Pair<String, TaskStatus>> = emptyList(),
+    missedNote: String = "",
+    onSetMissedReason: ((String) -> Unit)? = null,
+    onEditSubItem: ((RuleCheckItemEntity, String) -> Unit)? = null,
     onSetStatus: (TaskStatus) -> Unit,
     onToggleSubItem: (RuleCheckItemEntity, Boolean) -> Unit,
     onAddSubItem: (String) -> Unit,
@@ -504,6 +541,48 @@ fun RuleExpandableCard(
                             text = { Text("हटाएं (Delete)", color = StatusMissedRed) },
                             leadingIcon = { Icon(Icons.Default.Delete, null, tint = StatusMissedRed) },
                             onClick = { showMenu = false; onDelete() }
+                        )
+                    }
+                }
+            }
+
+            // 7-Day Mini Visual Heatmap (Green=OK, Red=Missed, Amber=In-Progress)
+            if (last7Days.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 42.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("7 दिन:", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    last7Days.forEach { (_, st) ->
+                        val cellColor = when (st) {
+                            TaskStatus.OK -> StatusOkGreen
+                            TaskStatus.MISSED -> StatusMissedRed
+                            TaskStatus.IN_PROGRESS -> StatusPendingAmber
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        }
+                        Surface(
+                            modifier = Modifier.size(14.dp),
+                            shape = RoundedCornerShape(4.dp),
+                            color = cellColor
+                        ) {}
+                    }
+                    if (status == TaskStatus.MISSED && missedNote.isNotBlank()) {
+                        Text("• कारण: $missedNote", fontSize = 10.sp, color = StatusMissedRed)
+                    }
+                }
+            }
+
+            // 1-Tap Missed Reason Chips when marked Missed
+            if (status == TaskStatus.MISSED && onSetMissedReason != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 42.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("यात्रा", "स्वास्थ्य", "व्यस्तता", "अन्य").forEach { reason ->
+                        AssistChip(
+                            onClick = { onSetMissedReason(reason) },
+                            label = { Text(reason, fontSize = 11.sp) }
                         )
                     }
                 }
@@ -768,8 +847,9 @@ fun ScriptureScreen(vm: MainViewModel) {
     val scriptureLogs by vm.scriptureLogsForSelectedDate.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
     var pendingTitle by remember { mutableStateOf("") }
-    var pendingUnit by remember { mutableStateOf("अध्याय") }
+    var pendingCategory by remember { mutableStateOf("स्तोत्र / पाठ") }
     var pendingFilePath by remember { mutableStateOf<String?>(null) }
+    var pendingFileName by remember { mutableStateOf<String?>(null) }
     var pendingMime by remember { mutableStateOf<String?>(null) }
 
     val logById = remember(scriptureLogs) { scriptureLogs.associateBy { it.scriptureId } }
@@ -780,6 +860,7 @@ fun ScriptureScreen(vm: MainViewModel) {
                 val imported = vm.copyAttachmentToPersistentStorage(uri)
                 if (imported != null) {
                     pendingFilePath = imported.first
+                    pendingFileName = imported.second
                     pendingMime = imported.third
                 }
             }
@@ -818,7 +899,7 @@ fun ScriptureScreen(vm: MainViewModel) {
                             Column(Modifier.weight(1f)) {
                                 Text(sc.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    "इकाई: ${sc.dailyTargetUnit} • ${if (sc.attachmentPath != null) "फ़ाइल संलग्न" else "ऑफ़लाइन टेक्स्ट"}",
+                                    "श्रेणी: ${sc.category} • ${sc.attachmentName ?: if (sc.attachmentPath != null) "फ़ाइल संलग्न" else "ऑफ़लाइन पाठ"}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -830,7 +911,7 @@ fun ScriptureScreen(vm: MainViewModel) {
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (sc.attachmentPath != null) {
-                                OutlinedButton(onClick = { vm.openAttachment(sc.attachmentPath, sc.attachmentMime) }) {
+                                OutlinedButton(onClick = { vm.openAttachment(sc.attachmentPath, sc.attachmentMimeType) }) {
                                     Text("खोलें")
                                 }
                             }
@@ -855,7 +936,7 @@ fun ScriptureScreen(vm: MainViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = pendingTitle, onValueChange = { pendingTitle = it }, label = { Text("नाम (जैसे: श्रीमद्भगवद्गीता)") })
-                    OutlinedTextField(value = pendingUnit, onValueChange = { pendingUnit = it }, label = { Text("दैनिक इकाई (अध्याय / पाठ / पृष्ठ)") })
+                    OutlinedTextField(value = pendingCategory, onValueChange = { pendingCategory = it }, label = { Text("श्रेणी (स्तोत्र / गीता / चालीसा / अध्ययन)") })
                     OutlinedButton(onClick = { filePicker.launch(arrayOf("application/pdf", "image/*", "text/plain")) }) {
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -870,9 +951,10 @@ fun ScriptureScreen(vm: MainViewModel) {
                             vm.repo.addScripture(
                                 ScriptureEntity(
                                     title = pendingTitle.trim(),
-                                    dailyTargetUnit = pendingUnit.trim().ifBlank { "पाठ" },
+                                    category = pendingCategory.trim().ifBlank { "स्तोत्र / पाठ" },
                                     attachmentPath = pendingFilePath,
-                                    attachmentMime = pendingMime
+                                    attachmentName = pendingFileName,
+                                    attachmentMimeType = pendingMime
                                 )
                             )
                             pendingTitle = ""
@@ -885,4 +967,71 @@ fun ScriptureScreen(vm: MainViewModel) {
             dismissButton = { TextButton(onClick = { showAdd = false }) { Text("रद्द") } }
         )
     }
+}
+
+
+@Composable
+fun QuickCheckInDialog(
+    pendingRules: List<DailyRuleEntity>,
+    onMark: (DailyRuleEntity, TaskStatus) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalGoalArchiveTokens.current
+    val current = pendingRules.firstOrNull()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (current != null) "30-सेकंड चेक-इन (${pendingRules.size} शेष)" else "🎉 सभी नियम पूर्ण!",
+                fontWeight = FontWeight.Bold,
+                color = tokens.accentGold
+            )
+        },
+        text = {
+            if (current == null) {
+                Text("अद्भुत! आज के सभी बाकी नियम अपडेट हो चुके हैं।", style = MaterialTheme.typography.bodyLarge)
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(timeSlotLabelHi(current.timeSlot), fontSize = 11.sp, color = tokens.accentGold, fontWeight = FontWeight.Bold)
+                            Text(current.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            if (current.details.isNotBlank()) {
+                                Text(current.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { onMark(current, TaskStatus.MISSED) },
+                            colors = ButtonDefaults.buttonColors(containerColor = StatusMissedRed),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("छूटा", fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { onMark(current, TaskStatus.OK) },
+                            colors = ButtonDefaults.buttonColors(containerColor = StatusOkGreen),
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("हो गया", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("बंद करें") }
+        }
+    )
 }

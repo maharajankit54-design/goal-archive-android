@@ -16,6 +16,41 @@ class DisciplineRepository(private val context: Context) {
     fun observeActiveGoals() = db.goalDao().observeActiveGoals()
     suspend fun addGoal(goal: GoalEntity) = db.goalDao().insertGoal(goal)
     suspend fun updateGoal(goal: GoalEntity) = db.goalDao().updateGoal(goal.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun deleteGoal(goal: GoalEntity) = db.goalDao().deleteGoal(goal)
+    fun observeAllMilestones() = db.goalDao().observeAllMilestones()
+
+    suspend fun addMilestone(goal: GoalEntity, title: String) {
+        val clean = title.trim()
+        if (clean.isEmpty()) return
+        db.withTransaction {
+            db.goalDao().insertMilestone(GoalMilestoneEntity(goalId = goal.id, title = clean))
+            recalculateGoalProgressLocked(goal)
+        }
+    }
+
+    suspend fun toggleMilestone(goal: GoalEntity, milestone: GoalMilestoneEntity, completed: Boolean) {
+        db.withTransaction {
+            db.goalDao().updateMilestone(milestone.copy(isCompleted = completed, updatedAt = System.currentTimeMillis()))
+            recalculateGoalProgressLocked(goal)
+        }
+    }
+
+    suspend fun deleteMilestone(goal: GoalEntity, milestone: GoalMilestoneEntity) {
+        db.withTransaction {
+            db.goalDao().deleteMilestone(milestone)
+            recalculateGoalProgressLocked(goal)
+        }
+    }
+
+    private suspend fun recalculateGoalProgressLocked(goal: GoalEntity) {
+        val list = db.goalDao().getMilestonesForGoalOnce(goal.id)
+        if (list.isNotEmpty()) {
+            val pct = (list.count { it.isCompleted } * 100) / list.size
+            db.goalDao().updateGoal(
+                goal.copy(progressPercent = pct, isCompleted = pct == 100, updatedAt = System.currentTimeMillis())
+            )
+        }
+    }
 
     fun observeActiveRules() = db.dailyRuleDao().observeActiveRules()
     fun observeRuleLogsForDate(date: String) = db.dailyRuleDao().observeLogsForDate(date)
@@ -46,6 +81,11 @@ class DisciplineRepository(private val context: Context) {
         db.dailyRuleDao().insertCheckItem(
             RuleCheckItemEntity(ruleId = ruleId, title = clean, sortOrder = existing.size)
         )
+    }
+
+    suspend fun updateRuleCheckItem(item: RuleCheckItemEntity, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isNotEmpty()) db.dailyRuleDao().updateCheckItem(item.copy(title = clean))
     }
 
     suspend fun deleteRuleCheckItem(item: RuleCheckItemEntity) {
@@ -81,6 +121,20 @@ class DisciplineRepository(private val context: Context) {
                         DailyRuleLogEntity(ruleId = ruleId, date = date, status = parentStatus.name, createdAt = now, updatedAt = now)
                     )
                 }
+            }
+        }
+    }
+
+    suspend fun setRuleMissedNote(ruleId: Long, date: String, reason: String) {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val existing = db.dailyRuleDao().getLog(ruleId, date)
+            if (existing != null) {
+                db.dailyRuleDao().upsertLog(existing.copy(status = TaskStatus.MISSED.name, note = reason, updatedAt = now))
+            } else {
+                db.dailyRuleDao().upsertLog(
+                    DailyRuleLogEntity(ruleId = ruleId, date = date, status = TaskStatus.MISSED.name, note = reason, createdAt = now, updatedAt = now)
+                )
             }
         }
     }
@@ -175,6 +229,8 @@ class DisciplineRepository(private val context: Context) {
     fun observeTaskLogsForDate(date: String) = db.taskDao().observeLogsForDate(date)
     fun observeTaskLogsForMonth(monthPrefix: String) = db.taskDao().observeLogsForMonth(monthPrefix)
     suspend fun addTask(task: TaskEntity) = db.taskDao().insertTask(task)
+    suspend fun updateTask(task: TaskEntity) = db.taskDao().updateTask(task.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun deleteTask(task: TaskEntity) = db.taskDao().deleteTask(task)
 
     suspend fun setTaskStatus(taskId: Long, date: String, newStatus: TaskStatus, actualMinutes: Int? = null) {
         db.withTransaction {
@@ -322,4 +378,230 @@ class DisciplineRepository(private val context: Context) {
 
     fun observeSettings() = db.settingsDao().observeSettings()
     suspend fun updateSettings(settings: AppSettingsEntity) = db.settingsDao().saveSettings(settings)
+
+
+    // ---------------- v5.0 UNIFIED DAILY ROUTINE, LIVE TIMER & IDLE CHECK-IN ----------------
+    fun observeActiveRoutines() = db.routineDao().observeActiveRoutines()
+    fun observeRoutineLogsForDate(date: String) = db.routineDao().observeLogsForDate(date)
+    fun observeAllRoutineLogs() = db.routineDao().observeAllLogs()
+    fun observeActiveRoutineTimer() = db.routineDao().observeActiveTimer()
+    fun observeIdleLogsForDate(date: String) = db.routineDao().observeIdleLogsForDate(date)
+    fun observeAllIdleLogs() = db.routineDao().observeAllIdleLogs()
+
+    suspend fun addRoutineItem(item: RoutineItemEntity): Long = db.routineDao().insertRoutine(item)
+    suspend fun updateRoutineItem(item: RoutineItemEntity) = db.routineDao().updateRoutine(item.copy(updatedAt = System.currentTimeMillis()))
+    suspend fun deleteRoutineItem(item: RoutineItemEntity) = db.routineDao().deleteRoutine(item)
+
+    suspend fun toggleQuickTickRoutine(item: RoutineItemEntity, date: String, done: Boolean) {
+        db.withTransaction {
+            val now = System.currentTimeMillis()
+            val existing = db.routineDao().getLogOnce(item.id, date)
+            val secs = if (done) item.targetMinutes * 60L else 0L
+            val status = if (done) "COMPLETED" else "PENDING"
+            if (existing != null) {
+                db.routineDao().upsertLog(
+                    existing.copy(
+                        isQuickTickDone = done,
+                        actualSeconds = secs,
+                        status = status,
+                        updatedAt = now
+                    )
+                )
+            } else {
+                db.routineDao().upsertLog(
+                    RoutineDailyLogEntity(
+                        routineItemId = item.id,
+                        date = date,
+                        targetMinutesSnapshot = item.targetMinutes,
+                        actualSeconds = secs,
+                        isQuickTickDone = done,
+                        status = status,
+                        updatedAt = now
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun startRoutineTimerInternal(
+        routineId: Long,
+        title: String,
+        targetDate: String,
+        targetSeconds: Long,
+        isCarryOver: Boolean
+    ) {
+        // Strict single-timer rule: commit any existing active timer first
+        val existingActive = db.routineDao().getActiveTimerOnce()
+        if (existingActive != null) {
+            stopAndCommitRoutineTimerInternal()
+        }
+        val existingLog = db.routineDao().getLogOnce(routineId, targetDate)
+        val alreadyLoggedSec = if (isCarryOver) {
+            (existingLog?.actualSeconds ?: 0L) + (existingLog?.carryOverCompletedSeconds ?: 0L)
+        } else {
+            existingLog?.actualSeconds ?: 0L
+        }
+        db.routineDao().saveActiveTimer(
+            ActiveRoutineTimerEntity(
+                id = 1,
+                routineItemId = routineId,
+                routineTitle = title,
+                targetDate = targetDate,
+                targetSeconds = targetSeconds,
+                isCarryOverMode = isCarryOver,
+                startedAtEpochMillis = System.currentTimeMillis(),
+                accumulatedSeconds = alreadyLoggedSec,
+                isPaused = false
+            )
+        )
+        // Reset unanswered idle ping count when user starts working
+        val settings = db.settingsDao().getSettingsOnce()
+        if (settings != null && settings.unansweredIdlePingCount > 0) {
+            db.settingsDao().saveSettings(settings.copy(unansweredIdlePingCount = 0))
+        }
+    }
+
+    suspend fun togglePauseRoutineTimerInternal(): ActiveRoutineTimerEntity? {
+        val timer = db.routineDao().getActiveTimerOnce() ?: return null
+        val now = System.currentTimeMillis()
+        val updated = if (timer.isPaused) {
+            timer.copy(startedAtEpochMillis = now, isPaused = false)
+        } else {
+            val delta = ((now - timer.startedAtEpochMillis) / 1000L).coerceAtLeast(0L)
+            timer.copy(accumulatedSeconds = timer.accumulatedSeconds + delta, isPaused = true)
+        }
+        db.routineDao().saveActiveTimer(updated)
+        return updated
+    }
+
+    suspend fun stopAndCommitRoutineTimerInternal() {
+        val timer = db.routineDao().getActiveTimerOnce() ?: return
+        val now = System.currentTimeMillis()
+        val sessionDelta = if (timer.isPaused) 0L else ((now - timer.startedAtEpochMillis) / 1000L).coerceAtLeast(0L)
+        val totalElapsedSec = timer.accumulatedSeconds + sessionDelta
+
+        db.withTransaction {
+            val todayIso = java.time.LocalDate.now().toString()
+            val targetMins = (timer.targetSeconds / 60L).toInt().coerceAtLeast(1)
+            val existing = db.routineDao().getLogOnce(timer.routineItemId, timer.targetDate)
+
+            if (timer.isCarryOverMode) {
+                val baseActual = existing?.actualSeconds ?: 0L
+                val recoveredTotal = (totalElapsedSec - baseActual).coerceAtLeast(0L)
+                val newCombined = baseActual + recoveredTotal
+                val status = if (newCombined >= timer.targetSeconds) "COMPLETED" else if (newCombined > 0) "PARTIAL" else "PENDING"
+                if (existing != null) {
+                    db.routineDao().upsertLog(
+                        existing.copy(
+                            carryOverCompletedSeconds = recoveredTotal,
+                            status = status,
+                            updatedAt = now
+                        )
+                    )
+                } else {
+                    db.routineDao().upsertLog(
+                        RoutineDailyLogEntity(
+                            routineItemId = timer.routineItemId,
+                            date = timer.targetDate,
+                            targetMinutesSnapshot = targetMins,
+                            actualSeconds = 0L,
+                            carryOverCompletedSeconds = recoveredTotal,
+                            status = status,
+                            updatedAt = now
+                        )
+                    )
+                }
+                // Also credit recovered seconds as today's Extra Bonus!
+                val todayExisting = db.routineDao().getLogOnce(timer.routineItemId, todayIso)
+                if (todayExisting != null) {
+                    db.routineDao().upsertLog(
+                        todayExisting.copy(bonusSeconds = todayExisting.bonusSeconds + sessionDelta, updatedAt = now)
+                    )
+                } else {
+                    db.routineDao().upsertLog(
+                        RoutineDailyLogEntity(
+                            routineItemId = timer.routineItemId,
+                            date = todayIso,
+                            targetMinutesSnapshot = targetMins,
+                            actualSeconds = 0L,
+                            bonusSeconds = sessionDelta,
+                            status = "PENDING",
+                            updatedAt = now
+                        )
+                    )
+                }
+            } else {
+                val overtimeBonus = (totalElapsedSec - timer.targetSeconds).coerceAtLeast(0L)
+                val status = when {
+                    totalElapsedSec >= timer.targetSeconds -> "COMPLETED"
+                    totalElapsedSec > 0L -> "PARTIAL"
+                    else -> "PENDING"
+                }
+                if (existing != null) {
+                    db.routineDao().upsertLog(
+                        existing.copy(
+                            actualSeconds = totalElapsedSec,
+                            bonusSeconds = existing.bonusSeconds.coerceAtLeast(overtimeBonus),
+                            status = status,
+                            updatedAt = now
+                        )
+                    )
+                } else {
+                    db.routineDao().upsertLog(
+                        RoutineDailyLogEntity(
+                            routineItemId = timer.routineItemId,
+                            date = timer.targetDate,
+                            targetMinutesSnapshot = targetMins,
+                            actualSeconds = totalElapsedSec,
+                            bonusSeconds = overtimeBonus,
+                            status = status,
+                            updatedAt = now
+                        )
+                    )
+                }
+            }
+            db.routineDao().clearActiveTimer()
+        }
+
+        // Auto-sync session minutes to 24-hour Time Chart (best effort, non-blocking)
+        val sessionMins = ((sessionDelta + 30L) / 60L).toInt()
+        if (sessionMins >= 1) {
+            runCatching {
+                val nowTime = java.time.LocalTime.now()
+                val endMin = (nowTime.hour * 60 + nowTime.minute).coerceIn(1, 1440)
+                val startMin = (endMin - sessionMins).coerceAtLeast(0)
+                val cats = db.timeDao().getCategoriesOnce()
+                val cat = cats.firstOrNull { it.name.contains("पूजा") || it.name.contains("स्वाध्याय") } ?: cats.firstOrNull()
+                if (cat != null && endMin > startMin) {
+                    addManualTimeEntry(
+                        date = java.time.LocalDate.now().toString(),
+                        categoryId = cat.id,
+                        startMin = startMin,
+                        endMin = endMin,
+                        note = "डेली रूटीन: ${timer.routineTitle} (${sessionMins} मि.)"
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun logIdleActivity(date: String, durationMinutes: Int, tag: String, note: String = "") {
+        db.withTransaction {
+            db.routineDao().insertIdleLog(
+                IdleCheckInLogEntity(
+                    date = date,
+                    durationMinutes = durationMinutes.coerceAtLeast(5),
+                    activityTag = tag,
+                    note = note.trim()
+                )
+            )
+            val settings = db.settingsDao().getSettingsOnce()
+            if (settings != null && settings.unansweredIdlePingCount > 0) {
+                db.settingsDao().saveSettings(settings.copy(unansweredIdlePingCount = 0))
+            }
+        }
+    }
+
+    suspend fun deleteIdleLog(log: IdleCheckInLogEntity) = db.routineDao().deleteIdleLog(log)
+
 }

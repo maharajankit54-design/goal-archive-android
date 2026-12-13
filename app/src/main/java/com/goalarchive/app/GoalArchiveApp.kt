@@ -25,6 +25,7 @@ class GoalArchiveApp : Application() {
             val settings = database.settingsDao().getSettingsOnce()
             if (settings != null) {
                 ReminderScheduler.scheduleAll(this@GoalArchiveApp, settings)
+                com.goalarchive.app.services.IdleAccountabilityWorker.schedule(this@GoalArchiveApp, settings)
             }
         }
     }
