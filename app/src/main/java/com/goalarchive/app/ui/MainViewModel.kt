@@ -28,7 +28,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings = repo.observeSettings().stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
     val activeGoals = repo.observeActiveGoals().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allMilestones = repo.observeAllMilestones().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val activeRules = repo.observeActiveRules().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val scriptures = repo.observeScriptures().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val rituals = repo.observeRituals().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -52,24 +51,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (cur.themeMode == "ROYAL_LIGHT") "ROYAL_DARK" else "ROYAL_LIGHT"
             repo.updateSettings(cur.copy(themeMode = next))
             uiMessage.emit(if (next == "ROYAL_DARK") "Royal Dark थीम सक्रिय" else "Royal Light थीम सक्रिय")
-        }
-    }
-
-    fun calculateSevenDayConsistency(upToDate: String): Int {
-        val active = activeRules.value.filter { !it.isPaused }
-        if (active.isEmpty()) return 0
-        val end = runCatching { LocalDate.parse(upToDate) }.getOrElse { LocalDate.now() }
-        val dates = (0L..6L).map { end.minusDays(it).toString() }.toSet()
-        val okCount = allRuleLogs.value.count { it.date in dates && it.status == TaskStatus.OK.name }
-        return ((okCount * 100) / (active.size * 7)).coerceIn(0, 100)
-    }
-
-    fun getLast7DayStatusesForRule(ruleId: Long, upToDate: String): List<Pair<String, TaskStatus>> {
-        val end = runCatching { LocalDate.parse(upToDate) }.getOrElse { LocalDate.now() }
-        val logsMap = allRuleLogs.value.filter { it.ruleId == ruleId }.associateBy { it.date }
-        return (6L downTo 0L).map { offset ->
-            val d = end.minusDays(offset).toString()
-            d to TaskStatus.fromString(logsMap[d]?.status)
         }
     }
 

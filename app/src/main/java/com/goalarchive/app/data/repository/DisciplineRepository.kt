@@ -16,41 +16,6 @@ class DisciplineRepository(private val context: Context) {
     fun observeActiveGoals() = db.goalDao().observeActiveGoals()
     suspend fun addGoal(goal: GoalEntity) = db.goalDao().insertGoal(goal)
     suspend fun updateGoal(goal: GoalEntity) = db.goalDao().updateGoal(goal.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun deleteGoal(goal: GoalEntity) = db.goalDao().deleteGoal(goal)
-    fun observeAllMilestones() = db.goalDao().observeAllMilestones()
-
-    suspend fun addMilestone(goal: GoalEntity, title: String) {
-        val clean = title.trim()
-        if (clean.isEmpty()) return
-        db.withTransaction {
-            db.goalDao().insertMilestone(GoalMilestoneEntity(goalId = goal.id, title = clean))
-            recalculateGoalProgressLocked(goal)
-        }
-    }
-
-    suspend fun toggleMilestone(goal: GoalEntity, milestone: GoalMilestoneEntity, completed: Boolean) {
-        db.withTransaction {
-            db.goalDao().updateMilestone(milestone.copy(isCompleted = completed, updatedAt = System.currentTimeMillis()))
-            recalculateGoalProgressLocked(goal)
-        }
-    }
-
-    suspend fun deleteMilestone(goal: GoalEntity, milestone: GoalMilestoneEntity) {
-        db.withTransaction {
-            db.goalDao().deleteMilestone(milestone)
-            recalculateGoalProgressLocked(goal)
-        }
-    }
-
-    private suspend fun recalculateGoalProgressLocked(goal: GoalEntity) {
-        val list = db.goalDao().getMilestonesForGoalOnce(goal.id)
-        if (list.isNotEmpty()) {
-            val pct = (list.count { it.isCompleted } * 100) / list.size
-            db.goalDao().updateGoal(
-                goal.copy(progressPercent = pct, isCompleted = pct == 100, updatedAt = System.currentTimeMillis())
-            )
-        }
-    }
 
     fun observeActiveRules() = db.dailyRuleDao().observeActiveRules()
     fun observeRuleLogsForDate(date: String) = db.dailyRuleDao().observeLogsForDate(date)
@@ -81,11 +46,6 @@ class DisciplineRepository(private val context: Context) {
         db.dailyRuleDao().insertCheckItem(
             RuleCheckItemEntity(ruleId = ruleId, title = clean, sortOrder = existing.size)
         )
-    }
-
-    suspend fun updateRuleCheckItem(item: RuleCheckItemEntity, newTitle: String) {
-        val clean = newTitle.trim()
-        if (clean.isNotEmpty()) db.dailyRuleDao().updateCheckItem(item.copy(title = clean))
     }
 
     suspend fun deleteRuleCheckItem(item: RuleCheckItemEntity) {
@@ -121,20 +81,6 @@ class DisciplineRepository(private val context: Context) {
                         DailyRuleLogEntity(ruleId = ruleId, date = date, status = parentStatus.name, createdAt = now, updatedAt = now)
                     )
                 }
-            }
-        }
-    }
-
-    suspend fun setRuleMissedNote(ruleId: Long, date: String, reason: String) {
-        db.withTransaction {
-            val now = System.currentTimeMillis()
-            val existing = db.dailyRuleDao().getLog(ruleId, date)
-            if (existing != null) {
-                db.dailyRuleDao().upsertLog(existing.copy(status = TaskStatus.MISSED.name, note = reason, updatedAt = now))
-            } else {
-                db.dailyRuleDao().upsertLog(
-                    DailyRuleLogEntity(ruleId = ruleId, date = date, status = TaskStatus.MISSED.name, note = reason, createdAt = now, updatedAt = now)
-                )
             }
         }
     }
@@ -229,8 +175,6 @@ class DisciplineRepository(private val context: Context) {
     fun observeTaskLogsForDate(date: String) = db.taskDao().observeLogsForDate(date)
     fun observeTaskLogsForMonth(monthPrefix: String) = db.taskDao().observeLogsForMonth(monthPrefix)
     suspend fun addTask(task: TaskEntity) = db.taskDao().insertTask(task)
-    suspend fun updateTask(task: TaskEntity) = db.taskDao().updateTask(task.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun deleteTask(task: TaskEntity) = db.taskDao().deleteTask(task)
 
     suspend fun setTaskStatus(taskId: Long, date: String, newStatus: TaskStatus, actualMinutes: Int? = null) {
         db.withTransaction {

@@ -13,24 +13,6 @@ interface GoalDao {
 
     @Update
     suspend fun updateGoal(goal: GoalEntity)
-
-    @Delete
-    suspend fun deleteGoal(goal: GoalEntity)
-
-    @Query("SELECT * FROM goal_milestones ORDER BY id ASC")
-    fun observeAllMilestones(): Flow<List<GoalMilestoneEntity>>
-
-    @Query("SELECT * FROM goal_milestones WHERE goalId = :goalId ORDER BY id ASC")
-    suspend fun getMilestonesForGoalOnce(goalId: Long): List<GoalMilestoneEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertMilestone(milestone: GoalMilestoneEntity): Long
-
-    @Update
-    suspend fun updateMilestone(milestone: GoalMilestoneEntity)
-
-    @Delete
-    suspend fun deleteMilestone(milestone: GoalMilestoneEntity)
 }
 
 @Dao
@@ -73,9 +55,6 @@ interface DailyRuleDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCheckItem(item: RuleCheckItemEntity): Long
-
-    @Update
-    suspend fun updateCheckItem(item: RuleCheckItemEntity)
 
     @Delete
     suspend fun deleteCheckItem(item: RuleCheckItemEntity)
@@ -154,12 +133,6 @@ interface TaskDao {
 
     @Insert
     suspend fun insertTask(task: TaskEntity): Long
-
-    @Update
-    suspend fun updateTask(task: TaskEntity)
-
-    @Delete
-    suspend fun deleteTask(task: TaskEntity)
 
     @Query("SELECT * FROM task_logs WHERE date = :date")
     fun observeLogsForDate(date: String): Flow<List<TaskLogEntity>>

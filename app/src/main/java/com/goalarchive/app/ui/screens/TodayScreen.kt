@@ -36,8 +36,6 @@ import java.time.LocalDate
 @Composable
 fun TodayScreen(
     vm: MainViewModel,
-    onOpenDrawer: () -> Unit = {},
-    onOpenSearch: () -> Unit = {},
     onOpenRules: () -> Unit,
     onOpenGoals: () -> Unit,
     onOpenRituals: () -> Unit,
@@ -60,8 +58,6 @@ fun TodayScreen(
     val allRitualLogs by vm.allRitualLogs.collectAsState()
     val timeEntries by vm.timeEntriesForSelectedDate.collectAsState()
     val goals by vm.activeGoals.collectAsState()
-    val review by vm.dailyReview.collectAsState()
-    var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
 
     var showQuickAddSheet by remember { mutableStateOf(false) }
     var showAddTaskDialog by remember { mutableStateOf(false) }
@@ -134,10 +130,7 @@ fun TodayScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconButton(onClick = onOpenDrawer, modifier = Modifier.size(38.dp)) {
-                            Icon(Icons.Default.Menu, contentDescription = "साइड मेन्यू", tint = tokens.accentGold)
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Image(
                             painter = painterResource(
                                 id = if (tokens.isRoyalDark) R.drawable.goal_archive_logo_dark else R.drawable.goal_archive_logo_light
@@ -160,10 +153,7 @@ fun TodayScreen(
                             )
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onOpenSearch) {
-                            Icon(Icons.Default.Search, contentDescription = "खोजें", tint = tokens.accentGold)
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         IconButton(onClick = { vm.toggleThemeQuick() }) {
                             Icon(
                                 imageVector = if (tokens.isRoyalDark) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -183,34 +173,6 @@ fun TodayScreen(
                     completedDates = completedDates,
                     partialDates = partialDates
                 )
-            }
-
-            // 2.5 Quick Daily Mood / Energy Check-in
-            item {
-                val moods = listOf("😊 प्रसन्न", "🧘 शांत", "🙂 सामान्य", "😴 थका", "🌪️ विचलित")
-                val currentGood = review?.goodNote.orEmpty()
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(moods) { mood ->
-                        val isPicked = currentGood.startsWith(mood)
-                        FilterChip(
-                            selected = isPicked,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch {
-                                    val cleaned = moods.fold(currentGood) { acc, m -> acc.removePrefix(m).trim() }
-                                    val updated = if (cleaned.isEmpty()) mood else "$mood • $cleaned"
-                                    vm.repo.saveReview(
-                                        date = selectedDate,
-                                        good = updated,
-                                        improve = review?.improveNote.orEmpty()
-                                    )
-                                    vm.uiMessage.emit("आज की मनोदशा: $mood सेव हुई")
-                                }
-                            },
-                            label = { Text(mood, fontSize = 12.sp) }
-                        )
-                    }
-                }
             }
 
             // 3. Compact Devotional Welcome Banner (1-tap deity cycle)
@@ -255,29 +217,6 @@ fun TodayScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.clickable { onOpenTimeLog() }
                             )
-                        }
-                    }
-                }
-            }
-
-            // 4.5 Royal 100% Celebration Banner
-            if (activeRules.isNotEmpty() && rulesDone == activeRules.size) {
-                item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = StatusOkGreen.copy(alpha = 0.14f))
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Default.Celebration, contentDescription = null, tint = StatusOkGreen, modifier = Modifier.size(28.dp))
-                            Column {
-                                Text("अद्भुत! आज का 100% संकल्प पूर्ण!", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = StatusOkGreen)
-                                Text("सभी ${activeRules.size} नित्य नियम आज सफलतापूर्वक पूरे हुए।", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
                         }
                     }
                 }
@@ -349,7 +288,6 @@ fun TodayScreen(
                         subItems = subItems,
                         checkedItemIds = checkedItemIds,
                         streak = streak,
-                        last7Days = vm.getLast7DayStatusesForRule(rule.id, selectedDate),
                         onSetStatus = { newSt ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             scope.launch { vm.repo.setRuleStatusWithSubItems(rule.id, selectedDate, newSt) }
@@ -402,29 +340,9 @@ fun TodayScreen(
                                 Text(task.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                                 StatusBadge(status)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                QuickStatusButtons(current = status) { newSt ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    scope.launch { vm.repo.setTaskStatus(task.id, selectedDate, newSt) }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val tomorrow = parsedDate.plusDays(1).toString()
-                                            vm.repo.updateTask(task.copy(startDate = tomorrow))
-                                            vm.uiMessage.emit("'${task.title}' कल ($tomorrow) पर शिफ्ट किया गया")
-                                        }
-                                    },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Default.FastForward, contentDescription = "कल पर टालें", modifier = Modifier.size(18.dp), tint = tokens.accentGold)
-                                }
-                                IconButton(onClick = { editingTask = task }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Edit, contentDescription = "संपादित करें", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { scope.launch { vm.repo.deleteTask(task) } }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "हटाएं", modifier = Modifier.size(18.dp), tint = StatusMissedRed)
-                                }
+                            QuickStatusButtons(current = status) { newSt ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                scope.launch { vm.repo.setTaskStatus(task.id, selectedDate, newSt) }
                             }
                         }
                     }
@@ -518,7 +436,7 @@ fun TodayScreen(
                 Button(onClick = {
                     if (title.isNotBlank()) {
                         scope.launch {
-                            vm.repo.addTask(TaskEntity(title = title.trim(), startDate = selectedDate))
+                            vm.repo.addTask(TaskEntity(title = title.trim(), scheduledDate = selectedDate))
                             vm.uiMessage.emit("कार्य जोड़ा गया")
                             showAddTaskDialog = false
                         }
@@ -526,26 +444,6 @@ fun TodayScreen(
                 }) { Text("जोड़ें") }
             },
             dismissButton = { TextButton(onClick = { showAddTaskDialog = false }) { Text("रद्द") } }
-        )
-    }
-
-    editingTask?.let { t ->
-        var editedTitle by remember(t.id) { mutableStateOf(t.title) }
-        AlertDialog(
-            onDismissRequest = { editingTask = null },
-            title = { Text("कार्य संपादित करें") },
-            text = { OutlinedTextField(value = editedTitle, onValueChange = { editedTitle = it }, label = { Text("कार्य का नाम") }, singleLine = true) },
-            confirmButton = {
-                Button(onClick = {
-                    if (editedTitle.isNotBlank()) {
-                        scope.launch {
-                            vm.repo.updateTask(t.copy(title = editedTitle.trim()))
-                            editingTask = null
-                        }
-                    }
-                }) { Text("सेव करें") }
-            },
-            dismissButton = { TextButton(onClick = { editingTask = null }) { Text("रद्द") } }
         )
     }
 }
