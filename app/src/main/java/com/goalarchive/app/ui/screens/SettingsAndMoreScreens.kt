@@ -335,7 +335,20 @@ fun SettingsScreen(vm: MainViewModel) {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             BackupManager.restoreBackup(context, uri)
                         }
-                            .onSuccess { vm.notifyUser("बैकअप रीस्टोर सफल रहा! नया डेटा लोड हो गया।") }
+                            .onSuccess {
+                                vm.reloadDatabaseFlows()
+                                vm.notifyUser("✅ बैकअप रीस्टोर सफल! ऐप रीलोड हो रहा है...")
+                                kotlinx.coroutines.delay(450L)
+                                runCatching {
+                                    val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                                    val component = launchIntent?.component
+                                    if (component != null) {
+                                        val restartIntent = android.content.Intent.makeRestartActivityTask(component)
+                                        context.startActivity(restartIntent)
+                                        Runtime.getRuntime().exit(0)
+                                    }
+                                }
+                            }
                             .onFailure { vm.notifyUser("रीस्टोर विफल: ${it.message}") }
                     }
                 }) { Text("हाँ, रीस्टोर करें") }

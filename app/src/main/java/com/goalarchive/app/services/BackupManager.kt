@@ -148,6 +148,9 @@ object BackupManager {
                 stagedAttachments.copyRecursively(targetAttachments, overwrite = true)
             }
 
+            // Re-open fresh Room DB immediately so any schema migrations (v1/v2 -> v3) run right now
+            AppDatabase.getInstance(context.applicationContext).openHelper.writableDatabase
+
             BackupManifest(
                 appVersion = json.optString("appVersion", "1.0.0"),
                 schemaVersion = schemaVer,

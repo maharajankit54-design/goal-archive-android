@@ -26,6 +26,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastKnownTodayIso: String = LocalDate.now().toString()
     val selectedDate = MutableStateFlow(lastKnownTodayIso)
     val selectedMonth = MutableStateFlow(YearMonth.now().toString())
+    private val dbGeneration = MutableStateFlow(0)
+
+    fun reloadDatabaseFlows() {
+        dbGeneration.value = dbGeneration.value + 1
+    }
 
     fun refreshDateIfDayRolledOver() {
         val currentToday = LocalDate.now().toString()
@@ -38,19 +43,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    val settings = repo.observeSettings().stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
-    val activeGoals = repo.observeActiveGoals().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allMilestones = repo.observeAllMilestones().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val activeRules = repo.observeActiveRules().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val activeRoutines = repo.observeActiveRoutines().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allRoutineLogs = repo.observeAllRoutineLogs().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val routineLogsForSelectedDate = selectedDate.flatMapLatest { repo.observeRoutineLogsForDate(it) }
+    val settings = dbGeneration.flatMapLatest { repo.observeSettings() }.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
+    val activeGoals = dbGeneration.flatMapLatest { repo.observeActiveGoals() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val allMilestones = dbGeneration.flatMapLatest { repo.observeAllMilestones() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val activeRules = dbGeneration.flatMapLatest { repo.observeActiveRules() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val activeRoutines = dbGeneration.flatMapLatest { repo.observeActiveRoutines() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val allRoutineLogs = dbGeneration.flatMapLatest { repo.observeAllRoutineLogs() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val routineLogsForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeRoutineLogsForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val activeRoutineTimer = repo.observeActiveRoutineTimer()
+    val activeRoutineTimer = dbGeneration.flatMapLatest { repo.observeActiveRoutineTimer() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-    val idleLogsForSelectedDate = selectedDate.flatMapLatest { repo.observeIdleLogsForDate(it) }
+    val idleLogsForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeIdleLogsForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allIdleLogs = repo.observeAllIdleLogs().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val allIdleLogs = dbGeneration.flatMapLatest { repo.observeAllIdleLogs() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     fun safeDbAction(
         successMsg: String? = null,
@@ -143,20 +148,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             uiMessage.emit("दैनिक लक्ष्य व आइडल नोटिफिकेशन सेव हुए ✓")
         }
     }
-    val scriptures = repo.observeScriptures().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val rituals = repo.observeRituals().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allRitualLogs = repo.observeAllRitualLogs().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val activeTasks = repo.observeActiveTasks().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val timeCategories = repo.observeCategories().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val activeTimer = repo.observeActiveTimer().stateIn(viewModelScope, SharingStarted.Lazily, null)
+    val scriptures = dbGeneration.flatMapLatest { repo.observeScriptures() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val rituals = dbGeneration.flatMapLatest { repo.observeRituals() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val allRitualLogs = dbGeneration.flatMapLatest { repo.observeAllRitualLogs() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val activeTasks = dbGeneration.flatMapLatest { repo.observeActiveTasks() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val timeCategories = dbGeneration.flatMapLatest { repo.observeCategories() }.stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val activeTimer = dbGeneration.flatMapLatest { repo.observeActiveTimer() }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
-    val ruleLogsForSelectedDate = selectedDate.flatMapLatest { repo.observeRuleLogsForDate(it) }
+    val ruleLogsForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeRuleLogsForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allRuleLogs = repo.observeAllRuleLogs()
+    val allRuleLogs = dbGeneration.flatMapLatest { repo.observeAllRuleLogs() }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val allRuleCheckItems = repo.observeAllRuleCheckItems()
+    val allRuleCheckItems = dbGeneration.flatMapLatest { repo.observeAllRuleCheckItems() }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val ruleCheckLogsForSelectedDate = selectedDate.flatMapLatest { repo.observeRuleCheckLogsForDate(it) }
+    val ruleCheckLogsForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeRuleCheckLogsForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     fun toggleThemeQuick() {
@@ -202,23 +207,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         return streak
     }
-    val scriptureLogsForSelectedDate = selectedDate.flatMapLatest { repo.observeScriptureLogsForDate(it) }
+    val scriptureLogsForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeScriptureLogsForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val taskLogsForSelectedDate = selectedDate.flatMapLatest { repo.observeTaskLogsForDate(it) }
+    val taskLogsForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeTaskLogsForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val timeEntriesForSelectedDate = selectedDate.flatMapLatest { repo.observeTimeEntriesForDate(it) }
+    val timeEntriesForSelectedDate = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeTimeEntriesForDate(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
-    val dailyReview = selectedDate.flatMapLatest { repo.observeReview(it) }
+    val dailyReview = combine(dbGeneration, selectedDate) { _, d -> d }.flatMapLatest { repo.observeReview(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     val uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 32)
 
     val monthlyReport: StateFlow<MonthlyReportSummary> = combine(
         selectedMonth,
-        selectedMonth.flatMapLatest { repo.observeRuleLogsForMonth(it) },
-        selectedMonth.flatMapLatest { repo.observeScriptureLogsForMonth(it) },
-        selectedMonth.flatMapLatest { repo.observeTaskLogsForMonth(it) },
-        selectedMonth.flatMapLatest { repo.observeTimeEntriesForMonth(it) },
+        combine(dbGeneration, selectedMonth) { _, m -> m }.flatMapLatest { repo.observeRuleLogsForMonth(it) },
+        combine(dbGeneration, selectedMonth) { _, m -> m }.flatMapLatest { repo.observeScriptureLogsForMonth(it) },
+        combine(dbGeneration, selectedMonth) { _, m -> m }.flatMapLatest { repo.observeTaskLogsForMonth(it) },
+        combine(dbGeneration, selectedMonth) { _, m -> m }.flatMapLatest { repo.observeTimeEntriesForMonth(it) },
         allRitualLogs,
         timeCategories
     ) { values ->
