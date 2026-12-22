@@ -71,7 +71,7 @@ interface DailyRuleDao {
     @Query("SELECT * FROM rule_check_items WHERE ruleId = :ruleId ORDER BY sortOrder ASC, id ASC")
     suspend fun getCheckItemsForRuleOnce(ruleId: Long): List<RuleCheckItemEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCheckItem(item: RuleCheckItemEntity): Long
 
     @Update

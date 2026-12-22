@@ -21,8 +21,8 @@ android {
         applicationId = "com.goalarchive.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "6.0.0"
+        versionCode = 14
+        versionName = "6.0.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

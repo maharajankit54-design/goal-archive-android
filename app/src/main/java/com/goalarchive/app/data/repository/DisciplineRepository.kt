@@ -459,7 +459,7 @@ class DisciplineRepository(private val context: Context) {
                 routineItemId = routineId,
                 routineTitle = title,
                 targetDate = targetDate,
-                targetSeconds = targetSeconds.coerceAtLeast(60L),
+                targetSeconds = if (targetSeconds <= 0L) 0L else targetSeconds.coerceAtLeast(60L),
                 isCarryOverMode = isCarryOver,
                 startedAtEpochMillis = System.currentTimeMillis(),
                 accumulatedSeconds = alreadyLoggedSec,
@@ -488,8 +488,8 @@ class DisciplineRepository(private val context: Context) {
         return updated
     }
 
-    suspend fun stopAndCommitRoutineTimerInternal(): Int {
-        val timer = db.routineDao().getActiveTimerOnce() ?: return 0
+    suspend fun stopAndCommitRoutineTimerInternal(): Long {
+        val timer = db.routineDao().getActiveTimerOnce() ?: return 0L
         val now = System.currentTimeMillis()
         val sessionDelta = if (timer.isPaused) 0L else ((now - timer.startedAtEpochMillis) / 1000L).coerceAtLeast(0L)
         val totalElapsedSec = (timer.accumulatedSeconds + sessionDelta).coerceAtLeast(0L)
@@ -500,7 +500,7 @@ class DisciplineRepository(private val context: Context) {
                 val itemExists = db.routineDao().getRoutineById(timer.routineItemId) != null
                 if (itemExists) {
                     val todayIso = java.time.LocalDate.now().toString()
-                    val targetMins = (timer.targetSeconds / 60L).toInt().coerceAtLeast(1)
+                    val targetMins = if (timer.targetSeconds <= 0L) 0 else (timer.targetSeconds / 60L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
                     val existing = db.routineDao().getLogOnce(timer.routineItemId, timer.targetDate)
                     val prevSec = if (timer.isCarryOverMode) {
                         (existing?.actualSeconds ?: 0L) + (existing?.carryOverCompletedSeconds ?: 0L)
@@ -555,9 +555,11 @@ class DisciplineRepository(private val context: Context) {
                             )
                         }
                     } else {
-                        val overtimeBonus = (totalElapsedSec - timer.targetSeconds).coerceAtLeast(0L)
+                        val isUnlimited = timer.targetSeconds <= 0L
+                        val overtimeBonus = if (isUnlimited) 0L else (totalElapsedSec - timer.targetSeconds).coerceAtLeast(0L)
                         val status = when {
-                            totalElapsedSec >= timer.targetSeconds -> "COMPLETED"
+                            isUnlimited && totalElapsedSec > 0L -> "COMPLETED"
+                            !isUnlimited && totalElapsedSec >= timer.targetSeconds -> "COMPLETED"
                             totalElapsedSec > 0L -> "PARTIAL"
                             else -> "PENDING"
                         }
@@ -613,7 +615,7 @@ class DisciplineRepository(private val context: Context) {
                 }
             }
         }
-        return ((totalElapsedSec + 30L) / 60L).toInt()
+        return totalElapsedSec
     }
 
     suspend fun logIdleActivity(date: String, durationMinutes: Int, tag: String, note: String = "") {

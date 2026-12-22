@@ -71,13 +71,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SadhanaAndGoalsHubScreen(vm: MainViewModel) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+fun SadhanaAndGoalsHubScreen(
+    vm: MainViewModel,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit
+) {
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("जप व अनुष्ठान") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("लक्ष्य") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("ग्रंथ व पाठ") })
+            Tab(selected = selectedTab == 0, onClick = { onSelectTab(0) }, text = { Text("जप व अनुष्ठान") })
+            Tab(selected = selectedTab == 1, onClick = { onSelectTab(1) }, text = { Text("लक्ष्य") })
+            Tab(selected = selectedTab == 2, onClick = { onSelectTab(2) }, text = { Text("ग्रंथ व पाठ") })
         }
         when (selectedTab) {
             0 -> RitualsScreen(vm)
@@ -98,6 +101,7 @@ fun MainAppShell(vm: MainViewModel) {
     val currentRoute = backStack?.destination?.route ?: "today"
 
     var showGlobalSearch by remember { mutableStateOf(false) }
+    var sadhanaTab by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         vm.uiMessage.collectLatest { msg -> snackbarHostState.showSnackbar(msg) }
@@ -243,7 +247,7 @@ fun MainAppShell(vm: MainViewModel) {
                     )
                 }
                 composable("routine") { DailyRoutineScreen(vm) }
-                composable("sadhana") { SadhanaAndGoalsHubScreen(vm) }
+                composable("sadhana") { SadhanaAndGoalsHubScreen(vm, selectedTab = sadhanaTab, onSelectTab = { sadhanaTab = it }) }
                 composable("analytics") { AnalyticsDashboardScreen(vm) }
                 composable("time") { TimeLogScreen(vm) }
                 composable("review") { DailyReviewScreen(vm) }
@@ -258,7 +262,12 @@ fun MainAppShell(vm: MainViewModel) {
             onDismiss = { showGlobalSearch = false },
             onNavigate = { route ->
                 showGlobalSearch = false
-                navigateTo(route)
+                when (route) {
+                    "sadhana_jap" -> { sadhanaTab = 0; navigateTo("sadhana") }
+                    "sadhana_goals" -> { sadhanaTab = 1; navigateTo("sadhana") }
+                    "sadhana_scripture" -> { sadhanaTab = 2; navigateTo("sadhana") }
+                    else -> navigateTo(route)
+                }
             }
         )
     }
@@ -305,16 +314,16 @@ fun GlobalSearchDialog(
                             TextButton(onClick = { onNavigate("routine") }) { Text("रूटीन: ${rt.title}") }
                         }
                         matchedGoals.forEach { g ->
-                            TextButton(onClick = { onNavigate("sadhana") }) { Text("लक्ष्य: ${g.title}") }
+                            TextButton(onClick = { onNavigate("sadhana_goals") }) { Text("लक्ष्य: ${g.title}") }
                         }
                         matchedTasks.forEach { t ->
                             TextButton(onClick = { onNavigate("today") }) { Text("कार्य: ${t.title}") }
                         }
                         matchedRituals.forEach { r ->
-                            TextButton(onClick = { onNavigate("sadhana") }) { Text("जप: ${r.name}") }
+                            TextButton(onClick = { onNavigate("sadhana_jap") }) { Text("जप: ${r.name}") }
                         }
                         matchedScriptures.forEach { s ->
-                            TextButton(onClick = { onNavigate("sadhana") }) { Text("ग्रंथ: ${s.title}") }
+                            TextButton(onClick = { onNavigate("sadhana_scripture") }) { Text("ग्रंथ: ${s.title}") }
                         }
                         if (matchedRoutines.isEmpty() && matchedGoals.isEmpty() && matchedTasks.isEmpty() && matchedRituals.isEmpty() && matchedScriptures.isEmpty()) {
                             Text("कोई परिणाम नहीं मिला।", style = MaterialTheme.typography.bodySmall)

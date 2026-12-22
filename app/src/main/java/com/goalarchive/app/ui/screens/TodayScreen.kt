@@ -272,7 +272,7 @@ fun TodayScreen(
                                 Text("अभी अगला कार्य", style = MaterialTheme.typography.labelSmall, color = tokens.accentGold, fontWeight = FontWeight.Bold)
                                 Text(nextUpRoutine.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
-                                    if (nextUpRoutine.mode == "TIMER") "लक्ष्य: ${nextUpRoutine.targetMinutes} मि. • 1 टैप में शुरू करें" else "1-टैप क्विक टिक",
+                                    when { nextUpRoutine.mode != "TIMER" -> "1-टैप क्विक टिक"; nextUpRoutine.targetMinutes <= 0 -> "∞ अनलिमिटेड टाइमर • 1 टैप में शुरू करें"; else -> "लक्ष्य: ${nextUpRoutine.targetMinutes} मि. • 1 टैप में शुरू करें" },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -414,26 +414,33 @@ fun TodayScreen(
 
     if (showAddTaskDialog) {
         var title by remember { mutableStateOf("") }
+        var titleErr by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showAddTaskDialog = false },
             title = { Text("नया कार्य जोड़ें") },
             text = {
                 OutlinedTextField(
                     value = title,
-                    onValueChange = { title = it },
+                    onValueChange = { title = it; if (titleErr && it.isNotBlank()) titleErr = false },
                     label = { Text("कार्य का नाम") },
+                    isError = titleErr,
+                    supportingText = if (titleErr) { { Text("कृपया कार्य का नाम लिखें") } } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 Button(onClick = {
-                    if (title.isNotBlank()) {
-                        scope.launch {
-                            vm.repo.addTask(TaskEntity(title = title.trim(), startDate = selectedDate))
-                            vm.uiMessage.emit("कार्य जोड़ा गया")
-                            showAddTaskDialog = false
-                        }
+                    val clean = title.trim()
+                    if (clean.isEmpty()) {
+                        titleErr = true
+                        return@Button
+                    }
+                    vm.safeDbAction(
+                        successMsg = "✅ कार्य जोड़ा गया",
+                        onDone = { showAddTaskDialog = false }
+                    ) {
+                        vm.repo.addTask(TaskEntity(title = clean, startDate = selectedDate))
                     }
                 }) { Text("जोड़ें") }
             },
@@ -443,26 +450,33 @@ fun TodayScreen(
 
     editingTask?.let { t ->
         var editedTitle by remember(t.id) { mutableStateOf(t.title) }
+        var editErr by remember(t.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editingTask = null },
             title = { Text("कार्य संपादित करें") },
             text = {
                 OutlinedTextField(
                     value = editedTitle,
-                    onValueChange = { editedTitle = it },
+                    onValueChange = { editedTitle = it; if (editErr && it.isNotBlank()) editErr = false },
                     label = { Text("कार्य का नाम") },
+                    isError = editErr,
+                    supportingText = if (editErr) { { Text("कृपया कार्य का नाम लिखें") } } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 Button(onClick = {
-                    if (editedTitle.isNotBlank()) {
-                        scope.launch {
-                            vm.repo.updateTask(t.copy(title = editedTitle.trim()))
-                            vm.uiMessage.emit("कार्य अपडेट किया गया")
-                            editingTask = null
-                        }
+                    val clean = editedTitle.trim()
+                    if (clean.isEmpty()) {
+                        editErr = true
+                        return@Button
+                    }
+                    vm.safeDbAction(
+                        successMsg = "✅ कार्य अपडेट किया गया",
+                        onDone = { editingTask = null }
+                    ) {
+                        vm.repo.updateTask(t.copy(title = clean))
                     }
                 }) { Text("सेव करें") }
             },

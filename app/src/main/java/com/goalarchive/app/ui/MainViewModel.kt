@@ -52,14 +52,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
     val allIdleLogs = repo.observeAllIdleLogs().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+    fun safeDbAction(
+        successMsg: String? = null,
+        onDone: () -> Unit = {},
+        block: suspend () -> Unit
+    ) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val res = runCatching { block() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (res.isSuccess) {
+                    onDone()
+                    if (!successMsg.isNullOrBlank()) uiMessage.tryEmit(successMsg)
+                } else {
+                    uiMessage.tryEmit("सेव नहीं हो सका: ${res.exceptionOrNull()?.localizedMessage ?: "पुनः प्रयास करें"}")
+                }
+            }
+        }
+    }
+
+    fun saveRoutineItem(item: RoutineItemEntity, isEdit: Boolean, onDone: () -> Unit = {}) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val result = runCatching {
+                if (isEdit) {
+                    repo.updateRoutineItem(item)
+                } else {
+                    repo.addRoutineItem(item)
+                }
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (result.isSuccess) {
+                    onDone()
+                    uiMessage.tryEmit(if (isEdit) "✅ रूटीन अपडेट हो गया" else "✅ नया डेली रूटीन सेव हो गया")
+                } else {
+                    uiMessage.tryEmit("रूटीन सेव नहीं हो सका: ${result.exceptionOrNull()?.localizedMessage ?: "पुनः प्रयास करें"}")
+                }
+            }
+        }
+    }
+
     fun startRoutineTimer(item: RoutineItemEntity, targetDate: String, isCarryOver: Boolean = false) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val targetSecs = if (item.targetMinutes <= 0) 0L else item.targetMinutes.toLong() * 60L
             runCatching {
                 repo.startRoutineTimerInternal(
                     routineId = item.id,
                     title = item.title,
                     targetDate = targetDate,
-                    targetSeconds = item.targetMinutes * 60L,
+                    targetSeconds = targetSecs,
                     isCarryOver = isCarryOver
                 )
             }
@@ -68,7 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 routineId = item.id,
                 title = item.title,
                 targetDate = targetDate,
-                targetSeconds = item.targetMinutes * 60L,
+                targetSeconds = targetSecs,
                 isCarryOver = isCarryOver
             )
         }
@@ -82,10 +121,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopAndSaveRoutineTimer() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val savedMins = runCatching { repo.stopAndCommitRoutineTimerInternal() }.getOrDefault(0)
+            val savedSecs = runCatching { repo.stopAndCommitRoutineTimerInternal() }.getOrDefault(0L)
             com.goalarchive.app.services.RoutineTimerForegroundService.stopServiceOnly(getApplication())
-            uiMessage.emit(
-                if (savedMins > 0) "✅ रूटीन समय सेव हो गया (${savedMins} मि.)"
+            uiMessage.tryEmit(
+                if (savedSecs > 0L) "✅ रूटीन समय सेव हो गया (${RoutineEngine.formatDurationMmSs(savedSecs)})"
                 else "✅ टाइमर रोक दिया गया"
             )
         }
@@ -95,8 +134,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val cur = settings.value ?: AppSettingsEntity()
             val updated = cur.copy(
-                dailyCommittedTargetMinutes = committedMins.coerceIn(60, 1200),
-                dailySleepTargetMinutes = sleepMins.coerceIn(240, 720),
+                dailyCommittedTargetMinutes = committedMins.coerceIn(60, 1440),
+                dailySleepTargetMinutes = sleepMins.coerceIn(0, 1440),
                 idleCheckInIntervalMinutes = idleIntervalMins
             )
             repo.updateSettings(updated)
@@ -172,7 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val dailyReview = selectedDate.flatMapLatest { repo.observeReview(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
-    val uiMessage = MutableSharedFlow<String>()
+    val uiMessage = MutableSharedFlow<String>(extraBufferCapacity = 32)
 
     val monthlyReport: StateFlow<MonthlyReportSummary> = combine(
         selectedMonth,

@@ -6,6 +6,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -705,10 +707,14 @@ fun AddOrEditRuleSheet(
     var subItemDraft by remember { mutableStateOf("") }
     val subItems = remember { mutableStateListOf<String>() }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -930,13 +936,24 @@ fun ScriptureScreen(vm: MainViewModel) {
     }
 
     if (showAdd) {
+        var scrTitleErr by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showAdd = false },
             title = { Text("नया ग्रंथ / पाठ जोड़ें") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = pendingTitle, onValueChange = { pendingTitle = it }, label = { Text("नाम (जैसे: श्रीमद्भगवद्गीता)") })
-                    OutlinedTextField(value = pendingCategory, onValueChange = { pendingCategory = it }, label = { Text("श्रेणी (स्तोत्र / गीता / चालीसा / अध्ययन)") })
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = pendingTitle,
+                        onValueChange = { pendingTitle = it; if (scrTitleErr && it.isNotBlank()) scrTitleErr = false },
+                        label = { Text("नाम (जैसे: श्रीमद्भगवद्गीता)") },
+                        isError = scrTitleErr,
+                        supportingText = if (scrTitleErr) { { Text("कृपया ग्रंथ/पाठ का नाम लिखें") } } else null,
+                        singleLine = true
+                    )
+                    OutlinedTextField(value = pendingCategory, onValueChange = { pendingCategory = it }, label = { Text("श्रेणी (स्तोत्र / गीता / चालीसा / अध्ययन)") }, singleLine = true)
                     OutlinedButton(onClick = { filePicker.launch(arrayOf("application/pdf", "image/*", "text/plain")) }) {
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -946,21 +963,32 @@ fun ScriptureScreen(vm: MainViewModel) {
             },
             confirmButton = {
                 Button(onClick = {
-                    if (pendingTitle.isNotBlank()) {
-                        scope.launch {
-                            vm.repo.addScripture(
-                                ScriptureEntity(
-                                    title = pendingTitle.trim(),
-                                    category = pendingCategory.trim().ifBlank { "स्तोत्र / पाठ" },
-                                    attachmentPath = pendingFilePath,
-                                    attachmentName = pendingFileName,
-                                    attachmentMimeType = pendingMime
-                                )
-                            )
+                    val clean = pendingTitle.trim()
+                    if (clean.isEmpty()) {
+                        scrTitleErr = true
+                        return@Button
+                    }
+                    val cat = pendingCategory.trim().ifBlank { "स्तोत्र / पाठ" }
+                    val fp = pendingFilePath
+                    val fn = pendingFileName
+                    val fm = pendingMime
+                    vm.safeDbAction(
+                        successMsg = "✅ ग्रंथ / पाठ जोड़ा गया",
+                        onDone = {
                             pendingTitle = ""
                             pendingFilePath = null
                             showAdd = false
                         }
+                    ) {
+                        vm.repo.addScripture(
+                            ScriptureEntity(
+                                title = clean,
+                                category = cat,
+                                attachmentPath = fp,
+                                attachmentName = fn,
+                                attachmentMimeType = fm
+                            )
+                        )
                     }
                 }) { Text("जोड़ें") }
             },

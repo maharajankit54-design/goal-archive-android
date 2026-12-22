@@ -1,6 +1,8 @@
 package com.goalarchive.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.lazy.LazyColumn
@@ -154,12 +156,23 @@ fun RitualsScreen(vm: MainViewModel) {
         var total by remember { mutableStateOf("600000") }
         var daily by remember { mutableStateOf("700") }
         var perMala by remember { mutableStateOf("108") }
+        var nameError by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showAdd = false },
             title = { Text("नया अनुष्ठान / संकल्प") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("अनुष्ठान / मंत्र नाम") })
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it; if (nameError && it.isNotBlank()) nameError = false },
+                        label = { Text("अनुष्ठान / मंत्र नाम") },
+                        isError = nameError,
+                        supportingText = if (nameError) { { Text("कृपया अनुष्ठान/मंत्र का नाम लिखें") } } else null,
+                        singleLine = true
+                    )
                     OutlinedTextField(value = total, onValueChange = { total = it.filter(Char::isDigit) }, label = { Text("कुल लक्ष्य") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                     OutlinedTextField(value = daily, onValueChange = { daily = it.filter(Char::isDigit) }, label = { Text("दैनिक लक्ष्य") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                     OutlinedTextField(value = perMala, onValueChange = { perMala = it.filter(Char::isDigit) }, label = { Text("1 माला में जाप संख्या") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
@@ -167,7 +180,8 @@ fun RitualsScreen(vm: MainViewModel) {
             },
             confirmButton = {
                 Button(onClick = {
-                    if (name.isNotBlank()) {
+                    if (name.isBlank()) { nameError = true; return@Button }
+                    run {
                         scope.launch {
                             vm.repo.addRitual(
                                 RitualEntity(

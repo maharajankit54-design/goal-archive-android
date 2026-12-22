@@ -37,7 +37,8 @@ class RoutineTimerForegroundService : Service() {
                 val routineId = intent.getLongExtra(EXTRA_ROUTINE_ID, -1L)
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "डेली रूटीन"
                 val targetDate = intent.getStringExtra(EXTRA_TARGET_DATE) ?: java.time.LocalDate.now().toString()
-                val targetSeconds = intent.getLongExtra(EXTRA_TARGET_SECONDS, 3600L).coerceAtLeast(60L)
+                val rawTarget = intent.getLongExtra(EXTRA_TARGET_SECONDS, 3600L)
+                val targetSeconds = if (rawTarget <= 0L) 0L else rawTarget.coerceAtLeast(60L)
                 val isCarryOver = intent.getBooleanExtra(EXTRA_IS_CARRYOVER, false)
                 completionAlertSent = false
                 snoozeUntilEpochMillis = 0L
@@ -225,24 +226,25 @@ class RoutineTimerForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val targetMins = (targetSeconds / 60L).toInt().coerceAtLeast(1)
-        val pct = RoutineEngine.calculateItemPercent(elapsedSeconds, targetMins)
-        val remSec = RoutineEngine.calculateRemainingSeconds(elapsedSeconds, targetMins)
-        val bonusSec = RoutineEngine.calculateOvertimeBonusSeconds(elapsedSeconds, targetMins)
+        val isUnlimited = targetSeconds <= 0L
+        val targetMins = if (isUnlimited) 0 else (targetSeconds / 60L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
+        val pct = if (isUnlimited) 0 else RoutineEngine.calculateItemPercent(elapsedSeconds, targetMins)
+        val remSec = if (isUnlimited) 0L else RoutineEngine.calculateRemainingSeconds(elapsedSeconds, targetMins)
+        val bonusSec = if (isUnlimited) 0L else RoutineEngine.calculateOvertimeBonusSeconds(elapsedSeconds, targetMins)
 
         val prefix = when {
             isPaused -> "⏸ विराम: "
             isCarryOver -> "⏱️ कल का शेष: "
             else -> "⏱️ चल रहा है: "
         }
-        val body = if (bonusSec > 0) {
-            "हो चुका: ${RoutineEngine.formatDurationMmSs(elapsedSeconds)} • 100% पूर्ण (+${RoutineEngine.formatDurationMmSs(bonusSec)} बोनस!)"
-        } else {
-            "हो चुका: ${RoutineEngine.formatDurationMmSs(elapsedSeconds)} • शेष: ${RoutineEngine.formatDurationMmSs(remSec)} • $pct%"
+        val body = when {
+            isUnlimited -> "हो चुका: ${RoutineEngine.formatDurationMmSs(elapsedSeconds)} • ∞ अनलिमिटेड टाइमर"
+            bonusSec > 0 -> "हो चुका: ${RoutineEngine.formatDurationMmSs(elapsedSeconds)} • 100% पूर्ण (+${RoutineEngine.formatDurationMmSs(bonusSec)} बोनस!)"
+            else -> "हो चुका: ${RoutineEngine.formatDurationMmSs(elapsedSeconds)} • शेष: ${RoutineEngine.formatDurationMmSs(remSec)} • $pct%"
         }
 
-        val maxProgress = targetSeconds.coerceAtLeast(1L).toInt()
-        val curProgress = elapsedSeconds.coerceIn(0L, targetSeconds.coerceAtLeast(1L)).toInt()
+        val maxProgress = if (isUnlimited) 0 else 100
+        val curProgress = if (isUnlimited) 0 else pct.coerceIn(0, 100)
 
         return NotificationCompat.Builder(this, LIVE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_goal_archive_mark)

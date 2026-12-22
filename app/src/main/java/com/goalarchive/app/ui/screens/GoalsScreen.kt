@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -337,15 +339,23 @@ private fun GoalAddEditSheet(
     onDismiss: () -> Unit,
     onSave: (GoalEntity) -> Unit
 ) {
-    var title by remember { mutableStateOf(initialGoal?.title ?: "") }
-    var description by remember { mutableStateOf(initialGoal?.description ?: "") }
-    var category by remember { mutableStateOf(initialGoal?.category ?: GOAL_CATEGORIES.first()) }
-    var priority by remember { mutableIntStateOf(initialGoal?.priority ?: 2) }
-    var targetDate by remember { mutableStateOf(initialGoal?.targetDate ?: "") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember(initialGoal?.id) { mutableStateOf(initialGoal?.title ?: "") }
+    var description by remember(initialGoal?.id) { mutableStateOf(initialGoal?.description ?: "") }
+    var category by remember(initialGoal?.id) { mutableStateOf(initialGoal?.category ?: GOAL_CATEGORIES.first()) }
+    var priority by remember(initialGoal?.id) { mutableIntStateOf(initialGoal?.priority ?: 2) }
+    var targetDate by remember(initialGoal?.id) { mutableStateOf(initialGoal?.targetDate ?: "") }
+    var showTitleError by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
@@ -353,7 +363,15 @@ private fun GoalAddEditSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
-            OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("लक्ष्य का नाम") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it; if (showTitleError && it.isNotBlank()) showTitleError = false },
+                label = { Text("लक्ष्य का नाम") },
+                isError = showTitleError,
+                supportingText = if (showTitleError) { { Text("कृपया लक्ष्य का नाम लिखें") } } else null,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
             OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("विवरण / क्यों ज़रूरी है?") }, modifier = Modifier.fillMaxWidth())
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(GOAL_CATEGORIES) { cat ->
@@ -375,7 +393,8 @@ private fun GoalAddEditSheet(
             )
             Button(
                 onClick = {
-                    if (title.isNotBlank()) {
+                    if (title.isBlank()) { showTitleError = true; return@Button }
+                    run {
                         val cleanDate = targetDate.trim().takeIf { it.isNotEmpty() }
                         val g = initialGoal?.copy(
                             title = title.trim(),

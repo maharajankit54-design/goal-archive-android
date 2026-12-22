@@ -3,6 +3,8 @@ package com.goalarchive.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.lazy.LazyColumn
@@ -73,10 +75,11 @@ fun LiveActiveTimerBanner(
 
     val elapsed = if (timer.isPaused) timer.accumulatedSeconds
     else timer.accumulatedSeconds + ((nowMillis - timer.startedAtEpochMillis) / 1000L).coerceAtLeast(0L)
-    val targetMins = (timer.targetSeconds / 60L).toInt().coerceAtLeast(1)
-    val pct = RoutineEngine.calculateItemPercent(elapsed, targetMins)
-    val rem = RoutineEngine.calculateRemainingSeconds(elapsed, targetMins)
-    val bonus = RoutineEngine.calculateOvertimeBonusSeconds(elapsed, targetMins)
+    val isUnlimited = timer.targetSeconds <= 0L
+    val targetMins = if (isUnlimited) 0 else (timer.targetSeconds / 60L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
+    val pct = if (isUnlimited) 0 else RoutineEngine.calculateItemPercent(elapsed, targetMins)
+    val rem = if (isUnlimited) 0L else RoutineEngine.calculateRemainingSeconds(elapsed, targetMins)
+    val bonus = if (isUnlimited) 0L else RoutineEngine.calculateOvertimeBonusSeconds(elapsed, targetMins)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -118,13 +121,16 @@ fun LiveActiveTimerBanner(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (bonus > 0) "100% पूर्ण! +${RoutineEngine.formatDurationMmSs(bonus)} एक्स्ट्रा बोनस"
-                    else "$pct% पूर्ण • शेष: ${RoutineEngine.formatDurationMmSs(rem)}",
+                    text = when {
+                        isUnlimited -> "∞ अनलिमिटेड मोड • समय सीमा नहीं"
+                        bonus > 0 -> "100% पूर्ण! +${RoutineEngine.formatDurationMmSs(bonus)} एक्स्ट्रा बोनस"
+                        else -> "$pct% पूर्ण • शेष: ${RoutineEngine.formatDurationMmSs(rem)}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (pct >= 100) {
+                    if (!isUnlimited && pct >= 100) {
                         val ctx = androidx.compose.ui.platform.LocalContext.current
                         OutlinedButton(
                             onClick = { com.goalarchive.app.services.RoutineTimerForegroundService.dismissAlarm(ctx) },
@@ -187,7 +193,7 @@ fun DailyRoutineScreen(vm: MainViewModel) {
         allLogs.filter { it.date == yesterdayIso }.associateBy { it.routineItemId }
     }
     val carryOverItems = remember(routines, yesterdayLogsByItem) {
-        routines.filter { !it.isPaused && it.mode == "TIMER" }.mapNotNull { item ->
+        routines.filter { !it.isPaused && it.mode == "TIMER" && it.targetMinutes > 0 }.mapNotNull { item ->
             val yLog = yesterdayLogsByItem[item.id]
             val doneSec = (yLog?.actualSeconds ?: 0L) + (yLog?.carryOverCompletedSeconds ?: 0L)
             val targetSec = item.targetMinutes * 60L
@@ -419,14 +425,7 @@ fun DailyRoutineScreen(vm: MainViewModel) {
             initial = editingItem,
             onDismiss = { showAddSheet = false },
             onSave = { entity ->
-                scope.launch {
-                    if (editingItem == null) {
-                        vm.repo.addRoutineItem(entity)
-                        vm.uiMessage.emit("नया डेली रूटीन जोड़ा गया")
-                    } else {
-                        vm.repo.updateRoutineItem(entity)
-                        vm.uiMessage.emit("रूटीन अपडेट किया गया")
-                    }
+                vm.saveRoutineItem(entity, isEdit = editingItem != null) {
                     showAddSheet = false
                 }
             }
@@ -441,7 +440,7 @@ fun DailyRoutineScreen(vm: MainViewModel) {
             onDismissRequest = { showTargetDialog = false },
             title = { Text("दैनिक लक्ष्य व आइडल चेक-इन") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = hoursText,
                         onValueChange = { hoursText = it.filter(Char::isDigit) },
@@ -466,8 +465,8 @@ fun DailyRoutineScreen(vm: MainViewModel) {
             },
             confirmButton = {
                 Button(onClick = {
-                    val h = (hoursText.toIntOrNull() ?: 10).coerceIn(1, 20)
-                    val s = (sleepText.toIntOrNull() ?: 8).coerceIn(4, 12)
+                    val h = (hoursText.toIntOrNull() ?: 10).coerceIn(1, 24)
+                    val s = (sleepText.toIntOrNull() ?: 8).coerceIn(0, 24)
                     vm.saveRoutineSettings(h * 60, s * 60, idleInterval)
                     showTargetDialog = false
                 }) { Text("सेव करें") }
@@ -492,14 +491,15 @@ fun RoutineItemCard(
     var showMenu by remember { mutableStateOf(false) }
 
     val actualSec = log?.actualSeconds ?: 0L
-    val pct = if (item.mode == "QUICK_TICK") {
-        if (log?.isQuickTickDone == true) 100 else 0
-    } else {
-        RoutineEngine.calculateItemPercent(actualSec, item.targetMinutes)
+    val isUnlimited = item.mode == "TIMER" && item.targetMinutes <= 0
+    val pct = when {
+        item.mode == "QUICK_TICK" -> if (log?.isQuickTickDone == true) 100 else 0
+        isUnlimited -> if (actualSec > 0L) 100 else 0
+        else -> RoutineEngine.calculateItemPercent(actualSec, item.targetMinutes)
     }
     val doneMins = (actualSec / 60L).toInt()
-    val remMins = (item.targetMinutes - doneMins).coerceAtLeast(0)
-    val isCompleted = pct >= 100
+    val remMins = if (isUnlimited) 0 else (item.targetMinutes - doneMins).coerceAtLeast(0)
+    val isCompleted = if (isUnlimited) actualSec > 0L else pct >= 100
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -552,14 +552,13 @@ fun RoutineItemCard(
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (isCompleted && item.mode == "QUICK_TICK") TextDecoration.LineThrough else TextDecoration.None
                     )
-                    val subtitle = if (item.mode == "QUICK_TICK") {
-                        "${item.category} • क्विक-टिक • ${if (isCompleted) "पूर्ण ✓" else "बाकी"}"
-                    } else if (isCompleted) {
-                        "${item.category} • 100% पूर्ण ($doneMins/${item.targetMinutes} मि.)"
-                    } else if (doneMins > 0) {
-                        "${item.category} • $pct% पूर्ण ($doneMins/${item.targetMinutes} मि. • $remMins मि. शेष)"
-                    } else {
-                        "${item.category} • लक्ष्य: ${item.targetMinutes} मि. • 0% (शुरू नहीं)"
+                    val subtitle = when {
+                        item.mode == "QUICK_TICK" -> "${item.category} • क्विक-टिक • ${if (isCompleted) "पूर्ण ✓" else "बाकी"}"
+                        isUnlimited && actualSec > 0L -> "${item.category} • ∞ अनलिमिटेड • दर्ज: ${RoutineEngine.formatDurationMmSs(actualSec)}"
+                        isUnlimited -> "${item.category} • ∞ अनलिमिटेड टाइमर (शुरू नहीं)"
+                        isCompleted -> "${item.category} • 100% पूर्ण (${RoutineEngine.formatDurationMmSs(actualSec)} / ${item.targetMinutes} मि.)"
+                        actualSec > 0L -> "${item.category} • $pct% पूर्ण (${RoutineEngine.formatDurationMmSs(actualSec)} / ${item.targetMinutes} मि. • $remMins मि. शेष)"
+                        else -> "${item.category} • लक्ष्य: ${item.targetMinutes} मि. • 0% (शुरू नहीं)"
                     }
                     Text(
                         text = subtitle,
@@ -598,14 +597,30 @@ private fun AddOrEditRoutineSheet(
     onDismiss: () -> Unit,
     onSave: (RoutineItemEntity) -> Unit
 ) {
-    var title by remember { mutableStateOf(initial?.title ?: "") }
-    var category by remember { mutableStateOf(initial?.category ?: "साधना") }
-    var mode by remember { mutableStateOf(initial?.mode ?: "TIMER") }
-    var targetMinsText by remember { mutableStateOf((initial?.targetMinutes ?: 60).toString()) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember(initial?.id) { mutableStateOf(initial?.title ?: "") }
+    var category by remember(initial?.id) { mutableStateOf(initial?.category ?: "साधना") }
+    var mode by remember(initial?.id) { mutableStateOf(initial?.mode ?: "TIMER") }
+    var isUnlimited by remember(initial?.id) { mutableStateOf(initial != null && initial.mode == "TIMER" && initial.targetMinutes <= 0) }
+    var targetMinsText by remember(initial?.id) {
+        mutableStateOf(
+            if (initial != null && initial.targetMinutes > 0) initial.targetMinutes.toString() else "30"
+        )
+    }
+    var showTitleError by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -615,8 +630,15 @@ private fun AddOrEditRoutineSheet(
             )
             OutlinedTextField(
                 value = title,
-                onValueChange = { title = it },
+                onValueChange = {
+                    title = it
+                    if (showTitleError && it.isNotBlank()) showTitleError = false
+                },
                 label = { Text("कार्य का नाम (जैसे: संगीत रियाज़, गीता पाठ)") },
+                isError = showTitleError,
+                supportingText = if (showTitleError) {
+                    { Text("कृपया पहले कार्य का नाम लिखें") }
+                } else null,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -625,18 +647,51 @@ private fun AddOrEditRoutineSheet(
                 FilterChip(selected = mode == "QUICK_TICK", onClick = { mode = "QUICK_TICK" }, label = { Text("✅ 1-टैप टिक मोड") })
             }
             if (mode == "TIMER") {
-                OutlinedTextField(
-                    value = targetMinsText,
-                    onValueChange = { targetMinsText = it.filter(Char::isDigit) },
-                    label = { Text("दैनिक समय लक्ष्य (मिनट में — जैसे 60)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf(30, 45, 60, 90, 120, 180)) { m ->
-                        AssistChip(onClick = { targetMinsText = m.toString() }, label = { Text("${m} मि.") })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("समय सीमा (1 मिनट से अनलिमिटेड)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    FilterChip(
+                        selected = isUnlimited,
+                        onClick = { isUnlimited = !isUnlimited },
+                        label = { Text("∞ अनलिमिटेड") }
+                    )
+                }
+                if (!isUnlimited) {
+                    OutlinedTextField(
+                        value = targetMinsText,
+                        onValueChange = { targetMinsText = it.filter(Char::isDigit).take(6) },
+                        label = { Text("समय (मिनट में — 1 से जितना चाहें)") },
+                        placeholder = { Text("उदा. 1, 15, 60, 180, 1000...") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(1, 5, 15, 30, 60, 120, 180)) { m ->
+                            AssistChip(
+                                onClick = {
+                                    isUnlimited = false
+                                    targetMinsText = m.toString()
+                                },
+                                label = { Text("${m} मि.") }
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = { isUnlimited = true },
+                                label = { Text("∞ अनलिमिटेड") }
+                            )
+                        }
                     }
+                } else {
+                    Text(
+                        "∞ अनलिमिटेड मोड सक्रिय — टाइमर बिना रुके चलता रहेगा, जब चाहें रोककर पूरा समय सेव करें।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -646,23 +701,30 @@ private fun AddOrEditRoutineSheet(
             }
             Button(
                 onClick = {
-                    if (title.isNotBlank()) {
-                        val mins = if (mode == "TIMER") (targetMinsText.toIntOrNull() ?: 60).coerceIn(5, 720) else 15
-                        val entity = initial?.copy(
-                            title = title.trim(),
-                            category = category,
-                            mode = mode,
-                            targetMinutes = mins
-                        ) ?: RoutineItemEntity(
-                            title = title.trim(),
-                            category = category,
-                            mode = mode,
-                            targetMinutes = mins
-                        )
-                        onSave(entity)
+                    val cleanTitle = title.trim()
+                    if (cleanTitle.isEmpty()) {
+                        showTitleError = true
+                        return@Button
                     }
+                    val mins = when {
+                        mode != "TIMER" -> 15
+                        isUnlimited -> 0
+                        else -> (targetMinsText.toIntOrNull() ?: 1).coerceIn(1, 999999)
+                    }
+                    val entity = initial?.copy(
+                        title = cleanTitle,
+                        category = category,
+                        mode = mode,
+                        targetMinutes = mins
+                    ) ?: RoutineItemEntity(
+                        title = cleanTitle,
+                        category = category,
+                        mode = mode,
+                        targetMinutes = mins
+                    )
+                    onSave(entity)
                 },
-                modifier = Modifier.fillMaxWidth().height(50.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text(if (initial == null) "रूटीन सेव करें" else "बदलाव सेव करें", fontWeight = FontWeight.Bold)
