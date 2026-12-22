@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
@@ -37,6 +35,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var activeVm: MainViewModel? = null
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* App remains fully usable even if denied */ }
@@ -48,6 +47,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val vm: MainViewModel = viewModel()
+            activeVm = vm
             val settings by vm.settings.collectAsState()
             var showSplash by remember { mutableStateOf(true) }
 
@@ -63,21 +63,26 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        activeVm?.refreshDateIfDayRolledOver()
+    }
 }
 
 @Composable
-fun SadhanaHubScreen(vm: MainViewModel) {
+fun SadhanaAndGoalsHubScreen(vm: MainViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedTab) {
             Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("जप व अनुष्ठान") })
-            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("ग्रंथ व पाठ") })
-            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("फोकस टाइमर") })
+            Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("लक्ष्य") })
+            Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("ग्रंथ व पाठ") })
         }
         when (selectedTab) {
             0 -> RitualsScreen(vm)
-            1 -> ScriptureScreen(vm)
-            else -> FocusTimerScreen(vm)
+            1 -> GoalsScreen(vm)
+            else -> ScriptureScreen(vm)
         }
     }
 }
@@ -107,10 +112,10 @@ fun MainAppShell(vm: MainViewModel) {
         }
     }
 
+    // Ultra-Clean 4-Tab Bottom Navigation
     val bottomItems = listOf(
         Triple("today", "आज", Icons.Default.Today),
         Triple("routine", "रूटीन", Icons.Default.Timer),
-        Triple("goals", "लक्ष्य", Icons.Default.Flag),
         Triple("sadhana", "साधना", Icons.Default.AutoAwesome),
         Triple("analytics", "विश्लेषण", Icons.Default.Assessment)
     )
@@ -119,7 +124,7 @@ fun MainAppShell(vm: MainViewModel) {
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.width(296.dp),
+                modifier = Modifier.width(288.dp),
                 drawerContainerColor = MaterialTheme.colorScheme.surface
             ) {
                 Column(
@@ -161,100 +166,23 @@ fun MainAppShell(vm: MainViewModel) {
                         )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
-                    Text("दैनिक अनुशासन", style = MaterialTheme.typography.labelSmall, color = tokens.accentGold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                    // Clean 5-Item Drawer (Zero Clutter)
                     NavigationDrawerItem(
-                        label = { Text("आज (होम डैशबोर्ड)") },
-                        selected = currentRoute == "today",
-                        onClick = { navigateTo("today") },
-                        icon = { Icon(Icons.Default.Today, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("डेली रूटीन व लाइव टाइमर") },
-                        selected = currentRoute == "routine",
-                        onClick = { navigateTo("routine") },
-                        icon = { Icon(Icons.Default.Timer, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("विश्लेषण व 24h लोडिंग चार्ट") },
-                        selected = currentRoute == "analytics",
-                        onClick = { navigateTo("analytics") },
-                        icon = { Icon(Icons.Default.Assessment, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("नित्य नियम (चेकलिस्ट)") },
-                        selected = currentRoute == "rules",
-                        onClick = { navigateTo("rules") },
-                        icon = { Icon(Icons.Default.Checklist, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("फोकस / साधना टाइमर") },
-                        selected = currentRoute == "focus",
-                        onClick = { navigateTo("focus") },
-                        icon = { Icon(Icons.Default.Timer, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-
-                    Text("लक्ष्य व साधना", style = MaterialTheme.typography.labelSmall, color = tokens.accentGold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                    NavigationDrawerItem(
-                        label = { Text("लक्ष्य व माइलस्टोन") },
-                        selected = currentRoute == "goals",
-                        onClick = { navigateTo("goals") },
-                        icon = { Icon(Icons.Default.Flag, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("जप व अनुष्ठान") },
-                        selected = currentRoute == "sadhana",
-                        onClick = { navigateTo("sadhana") },
-                        icon = { Icon(Icons.Default.AutoAwesome, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("ग्रंथ व पाठ पुस्तकालय") },
-                        selected = currentRoute == "scriptures",
-                        onClick = { navigateTo("scriptures") },
-                        icon = { Icon(Icons.Default.MenuBook, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-
-                    Text("समय व विश्लेषण", style = MaterialTheme.typography.labelSmall, color = tokens.accentGold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                    NavigationDrawerItem(
-                        label = { Text("24-घंटे समय लॉग") },
-                        selected = currentRoute == "time",
-                        onClick = { navigateTo("time") },
-                        icon = { Icon(Icons.Default.Schedule, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("स्मार्ट इनसाइट्स (30 दिन)") },
-                        selected = currentRoute == "insights",
-                        onClick = { navigateTo("insights") },
-                        icon = { Icon(Icons.Default.Insights, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("मासिक कैलेंडर व रिपोर्ट") },
-                        selected = currentRoute == "reports",
-                        onClick = { navigateTo("reports") },
-                        icon = { Icon(Icons.Default.Assessment, null) },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("रात्रि समीक्षा व डायरी") },
+                        label = { Text("रात्रि डायरी (दैनिक समीक्षा)") },
                         selected = currentRoute == "review",
                         onClick = { navigateTo("review") },
                         icon = { Icon(Icons.Default.NightlightRound, null) },
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
+                    NavigationDrawerItem(
+                        label = { Text("24-घंटे समय इतिहास") },
+                        selected = currentRoute == "time",
+                        onClick = { navigateTo("time") },
+                        icon = { Icon(Icons.Default.Schedule, null) },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                     NavigationDrawerItem(
                         label = { Text("ग्लोबल सर्च (खोजें)") },
                         selected = false,
@@ -263,12 +191,15 @@ fun MainAppShell(vm: MainViewModel) {
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                     NavigationDrawerItem(
-                        label = { Text("थीम, बैकअप व सेटिंग्स") },
+                        label = { Text("बैकअप, अपडेट व सेटिंग्स") },
                         selected = currentRoute == "settings",
                         onClick = { navigateTo("settings") },
                         icon = { Icon(Icons.Default.Settings, null) },
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
+
                     NavigationDrawerItem(
                         label = { Text(if (tokens.isRoyalDark) "Royal Light थीम लगाएं" else "Royal Dark थीम लगाएं") },
                         selected = false,
@@ -306,28 +237,15 @@ fun MainAppShell(vm: MainViewModel) {
                         vm = vm,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onOpenSearch = { showGlobalSearch = true },
-                        onOpenRules = { navigateTo("rules") },
-                        onOpenGoals = { navigateTo("goals") },
-                        onOpenRituals = { navigateTo("sadhana") },
-                        onOpenTimeLog = { navigateTo("time") }
+                        onOpenRoutine = { navigateTo("routine") },
+                        onOpenSadhana = { navigateTo("sadhana") },
+                        onOpenAnalytics = { navigateTo("analytics") }
                     )
                 }
                 composable("routine") { DailyRoutineScreen(vm) }
+                composable("sadhana") { SadhanaAndGoalsHubScreen(vm) }
                 composable("analytics") { AnalyticsDashboardScreen(vm) }
-                composable("rules") { RulesScreen(vm) }
-                composable("goals") { GoalsScreen(vm) }
-                composable("sadhana") { SadhanaHubScreen(vm) }
-                composable("focus") { FocusTimerScreen(vm) }
-                composable("rituals") { RitualsScreen(vm) }
                 composable("time") { TimeLogScreen(vm) }
-                composable("scriptures") { ScriptureScreen(vm) }
-                composable("insights") { SmartInsightsScreen(vm) }
-                composable("reports") {
-                    CalendarReportScreen(
-                        vm = vm,
-                        onSelectDateAndOpenToday = { navigateTo("today") }
-                    )
-                }
                 composable("review") { DailyReviewScreen(vm) }
                 composable("settings") { SettingsScreen(vm) }
             }
@@ -353,14 +271,14 @@ fun GlobalSearchDialog(
     onNavigate: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val rules by vm.activeRules.collectAsState()
+    val routines by vm.activeRoutines.collectAsState()
     val goals by vm.activeGoals.collectAsState()
     val tasks by vm.activeTasks.collectAsState()
     val rituals by vm.rituals.collectAsState()
     val scriptures by vm.scriptures.collectAsState()
 
     val q = query.trim()
-    val matchedRules = remember(q, rules) { if (q.isEmpty()) emptyList() else rules.filter { it.title.contains(q, true) } }
+    val matchedRoutines = remember(q, routines) { if (q.isEmpty()) emptyList() else routines.filter { it.title.contains(q, true) } }
     val matchedGoals = remember(q, goals) { if (q.isEmpty()) emptyList() else goals.filter { it.title.contains(q, true) } }
     val matchedTasks = remember(q, tasks) { if (q.isEmpty()) emptyList() else tasks.filter { it.title.contains(q, true) } }
     val matchedRituals = remember(q, rituals) { if (q.isEmpty()) emptyList() else rituals.filter { it.name.contains(q, true) } }
@@ -374,7 +292,7 @@ fun GlobalSearchDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("नियम, लक्ष्य, कार्य, जप या ग्रंथ खोजें...") },
+                    placeholder = { Text("रूटीन, लक्ष्य, कार्य, जप या ग्रंथ खोजें...") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -383,11 +301,11 @@ fun GlobalSearchDialog(
                         modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        matchedRules.forEach { r ->
-                            TextButton(onClick = { onNavigate("rules") }) { Text("नियम: ${r.title}") }
+                        matchedRoutines.forEach { rt ->
+                            TextButton(onClick = { onNavigate("routine") }) { Text("रूटीन: ${rt.title}") }
                         }
                         matchedGoals.forEach { g ->
-                            TextButton(onClick = { onNavigate("goals") }) { Text("लक्ष्य: ${g.title}") }
+                            TextButton(onClick = { onNavigate("sadhana") }) { Text("लक्ष्य: ${g.title}") }
                         }
                         matchedTasks.forEach { t ->
                             TextButton(onClick = { onNavigate("today") }) { Text("कार्य: ${t.title}") }
@@ -396,9 +314,9 @@ fun GlobalSearchDialog(
                             TextButton(onClick = { onNavigate("sadhana") }) { Text("जप: ${r.name}") }
                         }
                         matchedScriptures.forEach { s ->
-                            TextButton(onClick = { onNavigate("scriptures") }) { Text("ग्रंथ: ${s.title}") }
+                            TextButton(onClick = { onNavigate("sadhana") }) { Text("ग्रंथ: ${s.title}") }
                         }
-                        if (matchedRules.isEmpty() && matchedGoals.isEmpty() && matchedTasks.isEmpty() && matchedRituals.isEmpty() && matchedScriptures.isEmpty()) {
+                        if (matchedRoutines.isEmpty() && matchedGoals.isEmpty() && matchedTasks.isEmpty() && matchedRituals.isEmpty() && matchedScriptures.isEmpty()) {
                             Text("कोई परिणाम नहीं मिला।", style = MaterialTheme.typography.bodySmall)
                         }
                     }

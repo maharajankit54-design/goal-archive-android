@@ -3,6 +3,8 @@ package com.goalarchive.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -121,7 +123,16 @@ fun LiveActiveTimerBanner(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (pct >= 100) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        OutlinedButton(
+                            onClick = { com.goalarchive.app.services.RoutineTimerForegroundService.dismissAlarm(ctx) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("🔇 चुप", fontSize = 12.sp)
+                        }
+                    }
                     FilledTonalButton(onClick = onPauseResume, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                         Icon(if (timer.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -435,12 +446,14 @@ fun DailyRoutineScreen(vm: MainViewModel) {
                         value = hoursText,
                         onValueChange = { hoursText = it.filter(Char::isDigit) },
                         label = { Text("रोज़ काम के तय घंटे (जैसे: 10)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
                     OutlinedTextField(
                         value = sleepText,
                         onValueChange = { sleepText = it.filter(Char::isDigit) },
                         label = { Text("नींद के घंटे (जैसे: 8)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true
                     )
                     Text("टाइमर बंद होने पर 'क्या कर रहे हैं?' नोटिफिकेशन:", style = MaterialTheme.typography.labelMedium)
@@ -616,6 +629,7 @@ private fun AddOrEditRoutineSheet(
                     value = targetMinsText,
                     onValueChange = { targetMinsText = it.filter(Char::isDigit) },
                     label = { Text("दैनिक समय लक्ष्य (मिनट में — जैसे 60)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

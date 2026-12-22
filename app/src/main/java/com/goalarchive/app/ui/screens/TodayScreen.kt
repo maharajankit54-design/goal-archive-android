@@ -1,10 +1,10 @@
 package com.goalarchive.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -31,6 +32,7 @@ import com.goalarchive.app.ui.theme.StatusOkGreen
 import com.goalarchive.app.ui.theme.StatusPendingAmber
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,10 +40,9 @@ fun TodayScreen(
     vm: MainViewModel,
     onOpenDrawer: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
-    onOpenRules: () -> Unit,
-    onOpenGoals: () -> Unit,
-    onOpenRituals: () -> Unit,
-    onOpenTimeLog: () -> Unit
+    onOpenRoutine: () -> Unit,
+    onOpenSadhana: () -> Unit,
+    onOpenAnalytics: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -49,76 +50,53 @@ fun TodayScreen(
 
     val selectedDate by vm.selectedDate.collectAsState()
     val settings by vm.settings.collectAsState()
-    val rules by vm.activeRules.collectAsState()
-    val ruleLogs by vm.ruleLogsForSelectedDate.collectAsState()
-    val allRuleLogs by vm.allRuleLogs.collectAsState()
-    val allCheckItems by vm.allRuleCheckItems.collectAsState()
-    val checkLogs by vm.ruleCheckLogsForSelectedDate.collectAsState()
+    val routines by vm.activeRoutines.collectAsState()
+    val todayRoutineLogs by vm.routineLogsForSelectedDate.collectAsState()
+    val activeRoutineTimer by vm.activeRoutineTimer.collectAsState()
     val tasks by vm.activeTasks.collectAsState()
     val taskLogs by vm.taskLogsForSelectedDate.collectAsState()
-    val rituals by vm.rituals.collectAsState()
-    val allRitualLogs by vm.allRitualLogs.collectAsState()
-    val timeEntries by vm.timeEntriesForSelectedDate.collectAsState()
-    val goals by vm.activeGoals.collectAsState()
-    val activeRoutineTimer by vm.activeRoutineTimer.collectAsState()
-    val todayRoutineLogs by vm.routineLogsForSelectedDate.collectAsState()
+
     var showIdleCatchUpDialog by remember { mutableStateOf(false) }
-    val review by vm.dailyReview.collectAsState()
+    var showAddTaskDialog by remember { mutableStateOf(false) }
     var editingTask by remember { mutableStateOf<TaskEntity?>(null) }
 
-    var showQuickAddSheet by remember { mutableStateOf(false) }
-    var showAddTaskDialog by remember { mutableStateOf(false) }
-    var showAddRuleSheet by remember { mutableStateOf(false) }
-
-    val parsedDate = remember(selectedDate) {
-        runCatching { LocalDate.parse(selectedDate) }.getOrElse { LocalDate.now() }
-    }
-    val deity = remember(settings?.preferredDeity, parsedDate) {
-        DevotionalDeity.resolve(settings?.preferredDeity ?: "AUTO", parsedDate)
-    }
-
-    val ruleLogById = remember(ruleLogs) { ruleLogs.associateBy { it.ruleId } }
-    val itemsByRuleId = remember(allCheckItems) { allCheckItems.groupBy { it.ruleId } }
-    val checkedItemIds = remember(checkLogs) { checkLogs.filter { it.isChecked }.map { it.itemId }.toSet() }
+    val committedTargetMins = settings?.dailyCommittedTargetMinutes ?: 600
+    val routineLogById = remember(todayRoutineLogs) { todayRoutineLogs.associateBy { it.routineItemId } }
     val taskLogById = remember(taskLogs) { taskLogs.associateBy { it.taskId } }
 
-    val activeRules = remember(rules) { rules.filter { !it.isPaused } }
-    val rulesDone = activeRules.count { ruleLogById[it.id]?.status == TaskStatus.OK.name }
-    val rulesMissed = activeRules.count { ruleLogById[it.id]?.status == TaskStatus.MISSED.name }
-    val tasksDone = tasks.count { taskLogById[it.id]?.status == TaskStatus.OK.name }
-    val totalItems = activeRules.size + tasks.size
-    val totalDone = rulesDone + tasksDone
-    val overallProgress = if (totalItems == 0) 0f else totalDone.toFloat() / totalItems.toFloat()
+    val totalActualSecsToday = remember(todayRoutineLogs) { todayRoutineLogs.sumOf { it.actualSeconds } }
+    val totalBonusSecsToday = remember(todayRoutineLogs) { todayRoutineLogs.sumOf { it.bonusSeconds } }
+    val actualMins = (totalActualSecsToday / 60L).toInt()
+    val remMins = (committedTargetMins - actualMins).coerceAtLeast(0)
+    val bonusMins = (totalBonusSecsToday / 60L).toInt()
+    val dailyPct = RoutineEngine.calculateDailyLoadingPercent(totalActualSecsToday, committedTargetMins)
 
-    val loggedMinutes = remember(timeEntries) {
-        TimeAccountingEngine.calculateDailyLoggedMinutes(
-            timeEntries.map { TimeSlot(it.id, it.categoryId, it.startMinutesFromMidnight, it.endMinutesFromMidnight) }
-        )
-    }
-    val todayJapTotal = remember(allRitualLogs, selectedDate) {
-        allRitualLogs.filter { it.date == selectedDate }.sumOf { it.actualCount.toLong() }
-    }
-
-    // Calendar completion dots
-    val ruleTarget = activeRules.size.coerceAtLeast(1)
-    val (completedDates, partialDates) = remember(allRuleLogs, ruleTarget) {
-        val byDate = allRuleLogs.filter { it.status == TaskStatus.OK.name }.groupBy { it.date }
-        val full = mutableSetOf<String>()
-        val partial = mutableSetOf<String>()
-        byDate.forEach { (d, list) ->
-            if (list.size >= ruleTarget) full.add(d) else if (list.isNotEmpty()) partial.add(d)
+    val activeRoutinesList = remember(routines) { routines.filter { !it.isPaused } }
+    val nextUpRoutine = remember(activeRoutinesList, routineLogById) {
+        activeRoutinesList.firstOrNull { item ->
+            val log = routineLogById[item.id]
+            if (item.mode == "QUICK_TICK") log?.isQuickTickDone != true
+            else RoutineEngine.calculateItemPercent(log?.actualSeconds ?: 0L, item.targetMinutes) < 100
         }
-        full to partial
+    }
+
+    val greeting = remember {
+        when (LocalTime.now().hour) {
+            in 4..11 -> "सुप्रभात"
+            in 12..16 -> "शुभ दोपहर"
+            in 17..20 -> "शुभ संध्या"
+            else -> "शुभ रात्रि"
+        }
     }
 
     Scaffold(
         floatingActionButton = {
             FloatingActionButton(
-                onClick = { showQuickAddSheet = true },
+                onClick = { showAddTaskDialog = true },
                 containerColor = tokens.accentGold,
                 contentColor = MaterialTheme.colorScheme.onPrimary
             ) {
-                Icon(Icons.Default.Add, contentDescription = "त्वरित जोड़ें")
+                Icon(Icons.Default.Add, contentDescription = "नया कार्य")
             }
         }
     ) { padding ->
@@ -130,23 +108,23 @@ fun TodayScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp)
         ) {
-            // 1. Compact VIP Branded Header + 1-Tap Theme Toggle
+            // 1. Clean VIP Header
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconButton(onClick = onOpenDrawer, modifier = Modifier.size(38.dp)) {
-                            Icon(Icons.Default.Menu, contentDescription = "साइड मेन्यू", tint = tokens.accentGold)
+                            Icon(Icons.Default.Menu, contentDescription = "मेन्यू", tint = tokens.accentGold)
                         }
                         Image(
                             painter = painterResource(
                                 id = if (tokens.isRoyalDark) R.drawable.goal_archive_logo_dark else R.drawable.goal_archive_logo_light
                             ),
                             contentDescription = BrandIdentity.APP_NAME,
-                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
                         )
                         Column {
                             Text(
@@ -157,17 +135,17 @@ fun TodayScreen(
                                 letterSpacing = 1.sp
                             )
                             Text(
-                                text = BrandIdentity.FOUNDER_NAME,
+                                text = "$greeting, ${BrandIdentity.FOUNDER_NAME}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        IconButton(onClick = onOpenSearch) {
-                            Icon(Icons.Default.Search, contentDescription = "खोजें", tint = tokens.accentGold)
+                        IconButton(onClick = onOpenSearch, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Default.Search, contentDescription = "खोजें", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { vm.toggleThemeQuick() }) {
+                        IconButton(onClick = { vm.toggleThemeQuick() }, modifier = Modifier.size(38.dp)) {
                             Icon(
                                 imageVector = if (tokens.isRoyalDark) Icons.Default.LightMode else Icons.Default.DarkMode,
                                 contentDescription = "थीम बदलें",
@@ -178,17 +156,15 @@ fun TodayScreen(
                 }
             }
 
-            // 2. TOP INTERACTIVE 7-DAY CALENDAR STRIP
+            // 2. Compact Date Strip
             item {
                 TopCalendarStrip(
                     selectedDateIso = selectedDate,
-                    onSelectDate = { vm.selectedDate.value = it },
-                    completedDates = completedDates,
-                    partialDates = partialDates
+                    onSelectDate = { vm.selectedDate.value = it }
                 )
             }
 
-            // 2.2 Live Active Routine Timer Banner on Home
+            // 3. Live Running Timer Banner (Always on Top when active)
             activeRoutineTimer?.let { timer ->
                 item {
                     LiveActiveTimerBanner(
@@ -202,7 +178,7 @@ fun TodayScreen(
                 }
             }
 
-            // 2.3 Anti-Spam Idle Catch-Up Banner (when 2+ idle notifications went unanswered)
+            // 4. Anti-Spam Idle Catch-Up Banner
             if ((settings?.unansweredIdlePingCount ?: 0) >= 2 && activeRoutineTimer == null) {
                 item {
                     Card(
@@ -225,88 +201,46 @@ fun TodayScreen(
                 }
             }
 
-            // 2.5 Quick Daily Mood / Energy Check-in
-            item {
-                val moods = listOf("😊 प्रसन्न", "🧘 शांत", "🙂 सामान्य", "😴 थका", "🌪️ विचलित")
-                val currentGood = review?.goodNote.orEmpty()
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(moods) { mood ->
-                        val isPicked = currentGood.startsWith(mood)
-                        FilterChip(
-                            selected = isPicked,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                scope.launch {
-                                    val cleaned = moods.fold(currentGood) { acc, m -> acc.removePrefix(m).trim() }
-                                    val updated = if (cleaned.isEmpty()) mood else "$mood • $cleaned"
-                                    vm.repo.saveReview(
-                                        date = selectedDate,
-                                        good = updated,
-                                        improve = review?.improveNote.orEmpty()
-                                    )
-                                    vm.uiMessage.emit("आज की मनोदशा: $mood सेव हुई")
-                                }
-                            },
-                            label = { Text(mood, fontSize = 12.sp) }
-                        )
-                    }
-                }
-            }
-
-            // 3. Compact Devotional Welcome Banner (1-tap deity cycle)
-            item {
-                CompactDevotionalBanner(
-                    deity = deity,
-                    onSwitchDeity = {
-                        scope.launch {
-                            val list = DevotionalDeity.entries
-                            val nextIdx = (list.indexOf(deity) + 1) % list.size
-                            val cur = settings ?: com.goalarchive.app.data.db.AppSettingsEntity()
-                            vm.repo.updateSettings(cur.copy(preferredDeity = list[nextIdx].key))
-                        }
-                    }
-                )
-            }
-
-            // 4. Daily Command Center Card (Progress Ring + Rules + Tasks + 24h Time)
+            // 5. Today's Clean Loading Bar Summary Card
             item {
                 SectionCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        AnimatedDisciplineRing(progress = overallProgress, label = "अनुशासन", size = 86.dp)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StatPillTile("$rulesDone/${activeRules.size}", "नित्य नियम", StatusOkGreen, Modifier.weight(1f).clickable { onOpenRules() })
-                                StatPillTile("$rulesMissed", "छूटे", StatusMissedRed, Modifier.weight(1f).clickable { onOpenRules() })
-                                StatPillTile("${loggedMinutes / 60}h", "24h समय", tokens.accentGold, Modifier.weight(1f).clickable { onOpenTimeLog() })
-                            }
-                            LinearProgressIndicator(
-                                progress = { (loggedMinutes / 1440f).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
-                                color = tokens.accentGold,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("आज का लक्ष्य लोड", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "समय दर्ज: ${loggedMinutes / 60} घं ${loggedMinutes % 60} मि / 24 घं • आज जप: $todayJapTotal",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.clickable { onOpenTimeLog() }
+                                text = "$dailyPct% पूर्ण",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dailyPct >= 90) StatusOkGreen else tokens.accentGold
                             )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (dailyPct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(11.dp).clip(RoundedCornerShape(6.dp)),
+                            color = if (dailyPct >= 90) StatusOkGreen else tokens.accentGold,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatPillTile(RoutineEngine.formatMinutesToHrMin(actualMins), "पूर्ण काम", StatusOkGreen, Modifier.weight(1f).clickable { onOpenAnalytics() })
+                            StatPillTile(RoutineEngine.formatMinutesToHrMin(remMins), "शेष लक्ष्य", StatusPendingAmber, Modifier.weight(1f).clickable { onOpenRoutine() })
+                            StatPillTile("+${bonusMins} मि", "⭐ बोनस", tokens.accentGold, Modifier.weight(1f).clickable { onOpenAnalytics() })
                         }
                     }
                 }
             }
 
-            // 4.5 Royal 100% Celebration Banner
-            if (activeRules.isNotEmpty() && rulesDone == activeRules.size) {
+            // 6. 100% Celebration OR "अभी क्या करें?" Next-Up 1-Tap Action Card
+            if (dailyPct >= 100) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = StatusOkGreen.copy(alpha = 0.14f))
+                        colors = CardDefaults.cardColors(containerColor = StatusOkGreen.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, StatusOkGreen.copy(alpha = 0.45f))
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -314,119 +248,124 @@ fun TodayScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(Icons.Default.Celebration, contentDescription = null, tint = StatusOkGreen, modifier = Modifier.size(28.dp))
-                            Column {
-                                Text("अद्भुत! आज का 100% संकल्प पूर्ण!", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = StatusOkGreen)
-                                Text("सभी ${activeRules.size} नित्य नियम आज सफलतापूर्वक पूरे हुए।", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(Modifier.weight(1f)) {
+                                Text("अद्भुत! आज का 100% लक्ष्य पूर्ण!", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = StatusOkGreen)
+                                Text("अब जो भी अतिरिक्त करेंगे, वह ⭐ एक्स्ट्रा बोनस में जुड़ेगा।", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            } else if (nextUpRoutine != null && activeRoutineTimer == null) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = tokens.accentGold.copy(alpha = 0.12f)),
+                        border = BorderStroke(1.dp, tokens.accentGold.copy(alpha = 0.5f))
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("अभी अगला कार्य", style = MaterialTheme.typography.labelSmall, color = tokens.accentGold, fontWeight = FontWeight.Bold)
+                                Text(nextUpRoutine.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (nextUpRoutine.mode == "TIMER") "लक्ष्य: ${nextUpRoutine.targetMinutes} मि. • 1 टैप में शुरू करें" else "1-टैप क्विक टिक",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (nextUpRoutine.mode == "QUICK_TICK") {
+                                        scope.launch { vm.repo.toggleQuickTickRoutine(nextUpRoutine, selectedDate, true) }
+                                    } else {
+                                        vm.startRoutineTimer(nextUpRoutine, selectedDate, isCarryOver = false)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = tokens.accentGold, contentColor = Color.Black),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(if (nextUpRoutine.mode == "QUICK_TICK") Icons.Default.Check else Icons.Default.PlayArrow, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (nextUpRoutine.mode == "QUICK_TICK") "टिक" else "शुरू", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
 
-            // 5. Quick Access Pills Row
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        AssistChip(
-                            onClick = onOpenRules,
-                            label = { Text("नित्य नियम") },
-                            leadingIcon = { Icon(Icons.Default.Checklist, null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onOpenTimeLog,
-                            label = { Text("24h समय") },
-                            leadingIcon = { Icon(Icons.Default.Schedule, null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onOpenRituals,
-                            label = { Text("जप / साधना (${rituals.size})") },
-                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                    item {
-                        AssistChip(
-                            onClick = onOpenGoals,
-                            label = { Text("लक्ष्य (${goals.size})") },
-                            leadingIcon = { Icon(Icons.Default.Flag, null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
-                }
-            }
-
-            // 6. TODAY'S NITYA NIYAM (Interactive Expandable Cards with Tickable Sub-Options!)
+            // 7. Compact Daily Routines Quick List
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("आज के नित्य नियम", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onOpenRules) { Text("सभी देखें →") }
+                    Text("आज के डेली रूटीन (${activeRoutinesList.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onOpenRoutine) { Text("पूरा रूटीन →") }
                 }
             }
 
-            if (activeRules.isEmpty()) {
+            if (activeRoutinesList.isEmpty()) {
                 item {
                     EmptyStateCard(
-                        title = "कोई नित्य नियम नहीं जोड़ा गया",
-                        subtitle = "टिक वाले सब-ऑप्शन सहित अपने रोज़ के नियम जोड़ें।",
-                        actionLabel = "नियम जोड़ें",
-                        onAction = { showAddRuleSheet = true }
+                        title = "अपना डेली रूटीन जोड़ें",
+                        subtitle = "रियाज़, जप, अध्ययन या काम के लिए 1-टैप टाइमर या टिक रूटीन बनाएँ।",
+                        actionLabel = "रूटीन खोलें",
+                        onAction = onOpenRoutine
                     )
                 }
             } else {
-                items(activeRules, key = { "home_rule_${it.id}" }) { rule ->
-                    val status = TaskStatus.fromString(ruleLogById[rule.id]?.status)
-                    val subItems = itemsByRuleId[rule.id].orEmpty()
-                    val streak = vm.calculateRuleStreak(rule.id, selectedDate)
-                    RuleExpandableCard(
-                        rule = rule,
-                        status = status,
-                        subItems = subItems,
-                        checkedItemIds = checkedItemIds,
-                        streak = streak,
-                        last7Days = vm.getLast7DayStatusesForRule(rule.id, selectedDate),
-                        onSetStatus = { newSt ->
+                items(activeRoutinesList.take(5), key = { "home_rt_${it.id}" }) { item ->
+                    val log = routineLogById[item.id]
+                    val isRunningThis = activeRoutineTimer?.routineItemId == item.id && activeRoutineTimer?.targetDate == selectedDate
+                    RoutineItemCard(
+                        item = item,
+                        log = log,
+                        isRunningThis = isRunningThis,
+                        onStartTimer = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            scope.launch { vm.repo.setRuleStatusWithSubItems(rule.id, selectedDate, newSt) }
+                            vm.startRoutineTimer(item, selectedDate, isCarryOver = false)
                         },
-                        onToggleSubItem = { item, checked ->
+                        onStopTimer = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            vm.stopAndSaveRoutineTimer()
+                        },
+                        onQuickTick = { done ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            scope.launch { vm.repo.toggleRuleCheckItem(rule.id, item.id, selectedDate, checked) }
+                            scope.launch { vm.repo.toggleQuickTickRoutine(item, selectedDate, done) }
                         },
-                        onAddSubItem = { title -> scope.launch { vm.repo.addRuleCheckItem(rule.id, title) } },
-                        onDeleteSubItem = { item -> scope.launch { vm.repo.deleteRuleCheckItem(item) } },
-                        onTogglePause = { scope.launch { vm.repo.updateRule(rule.copy(isPaused = !rule.isPaused)) } },
-                        onEdit = onOpenRules,
-                        onDelete = { scope.launch { vm.repo.deleteRule(rule) } }
+                        onEdit = onOpenRoutine,
+                        onDelete = {
+                            scope.launch {
+                                vm.repo.deleteRoutineItem(item)
+                                vm.uiMessage.emit("रूटीन हटाया गया")
+                            }
+                        }
                     )
                 }
             }
 
-            // 7. TODAY'S TASKS SECTION
+            // 8. Today's Special Tasks
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("आज के कार्य ($tasksDone/${tasks.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { showAddTaskDialog = true }) { Text("+ नया कार्य") }
+                    Text("आज के विशेष कार्य (${tasks.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { showAddTaskDialog = true }) { Text("+ जोड़ें") }
                 }
             }
 
             if (tasks.isEmpty()) {
                 item {
                     SectionCard {
-                        Text(
-                            "आज कोई अतिरिक्त कार्य नहीं है। '+' बटन से तुरंत कार्य जोड़ें।",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Text("आज का कोई विशेष कार्य नहीं। '+' दबाकर नया कार्य जोड़ें।", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             } else {
@@ -439,18 +378,18 @@ fun TodayScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(task.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                                Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 StatusBadge(status)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                 QuickStatusButtons(current = status) { newSt ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch { vm.repo.setTaskStatus(task.id, selectedDate, newSt) }
                                 }
                                 IconButton(
                                     onClick = {
                                         scope.launch {
-                                            val tomorrow = parsedDate.plusDays(1).toString()
+                                            val tomorrow = runCatching { LocalDate.parse(selectedDate).plusDays(1).toString() }.getOrElse { LocalDate.now().plusDays(1).toString() }
                                             vm.repo.updateTask(task.copy(startDate = tomorrow))
                                             vm.uiMessage.emit("'${task.title}' कल ($tomorrow) पर शिफ्ट किया गया")
                                         }
@@ -473,74 +412,6 @@ fun TodayScreen(
         }
     }
 
-    // QUICK ADD BOTTOM SHEET
-    if (showQuickAddSheet) {
-        ModalBottomSheet(onDismissRequest = { showQuickAddSheet = false }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("त्वरित जोड़ें (Quick Add)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                ListItem(
-                    headlineContent = { Text("नया नित्य नियम (टिक सब-ऑप्शन सहित)", fontWeight = FontWeight.SemiBold) },
-                    leadingContent = { Icon(Icons.Default.Checklist, null, tint = tokens.accentGold) },
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                        showQuickAddSheet = false
-                        showAddRuleSheet = true
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("नया कार्य (Task)", fontWeight = FontWeight.SemiBold) },
-                    leadingContent = { Icon(Icons.Default.TaskAlt, null, tint = StatusOkGreen) },
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                        showQuickAddSheet = false
-                        showAddTaskDialog = true
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("जप / माला दर्ज करें", fontWeight = FontWeight.SemiBold) },
-                    leadingContent = { Icon(Icons.Default.AutoAwesome, null, tint = StatusPendingAmber) },
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                        showQuickAddSheet = false
-                        onOpenRituals()
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("24-घंटे समय प्रविष्टि / टाइमर", fontWeight = FontWeight.SemiBold) },
-                    leadingContent = { Icon(Icons.Default.Schedule, null, tint = tokens.accentGold) },
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                        showQuickAddSheet = false
-                        onOpenTimeLog()
-                    }
-                )
-                ListItem(
-                    headlineContent = { Text("नया लक्ष्य (Goal)", fontWeight = FontWeight.SemiBold) },
-                    leadingContent = { Icon(Icons.Default.Flag, null, tint = tokens.accentGold) },
-                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable {
-                        showQuickAddSheet = false
-                        onOpenGoals()
-                    }
-                )
-            }
-        }
-    }
-
-    if (showAddRuleSheet) {
-        AddOrEditRuleSheet(
-            initialRule = null,
-            selectedDate = selectedDate,
-            onDismiss = { showAddRuleSheet = false },
-            onSaveNew = { rule, subItems ->
-                scope.launch {
-                    vm.repo.addRuleWithCheckItems(rule, subItems)
-                    vm.uiMessage.emit("नया नित्य नियम जोड़ा गया")
-                    showAddRuleSheet = false
-                }
-            },
-            onSaveEdit = {}
-        )
-    }
-
     if (showAddTaskDialog) {
         var title by remember { mutableStateOf("") }
         AlertDialog(
@@ -551,7 +422,8 @@ fun TodayScreen(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("कार्य का नाम") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
@@ -565,7 +437,7 @@ fun TodayScreen(
                     }
                 }) { Text("जोड़ें") }
             },
-            dismissButton = { TextButton(onClick = { showAddTaskDialog = false }) { Text("रद्द") } }
+            dismissButton = { TextButton(onClick = { showAddTaskDialog = false }) { Text("रद्द करें") } }
         )
     }
 
@@ -574,12 +446,21 @@ fun TodayScreen(
         AlertDialog(
             onDismissRequest = { editingTask = null },
             title = { Text("कार्य संपादित करें") },
-            text = { OutlinedTextField(value = editedTitle, onValueChange = { editedTitle = it }, label = { Text("कार्य का नाम") }, singleLine = true) },
+            text = {
+                OutlinedTextField(
+                    value = editedTitle,
+                    onValueChange = { editedTitle = it },
+                    label = { Text("कार्य का नाम") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
             confirmButton = {
                 Button(onClick = {
                     if (editedTitle.isNotBlank()) {
                         scope.launch {
                             vm.repo.updateTask(t.copy(title = editedTitle.trim()))
+                            vm.uiMessage.emit("कार्य अपडेट किया गया")
                             editingTask = null
                         }
                     }

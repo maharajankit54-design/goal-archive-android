@@ -23,8 +23,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as GoalArchiveApp
     val repo = app.repository
 
-    val selectedDate = MutableStateFlow(LocalDate.now().toString())
+    private var lastKnownTodayIso: String = LocalDate.now().toString()
+    val selectedDate = MutableStateFlow(lastKnownTodayIso)
     val selectedMonth = MutableStateFlow(YearMonth.now().toString())
+
+    fun refreshDateIfDayRolledOver() {
+        val currentToday = LocalDate.now().toString()
+        if (currentToday != lastKnownTodayIso) {
+            if (selectedDate.value == lastKnownTodayIso) {
+                selectedDate.value = currentToday
+                selectedMonth.value = YearMonth.now().toString()
+            }
+            lastKnownTodayIso = currentToday
+        }
+    }
 
     val settings = repo.observeSettings().stateIn(viewModelScope, SharingStarted.Eagerly, AppSettingsEntity())
     val activeGoals = repo.observeActiveGoals().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -41,22 +53,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allIdleLogs = repo.observeAllIdleLogs().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
     fun startRoutineTimer(item: RoutineItemEntity, targetDate: String, isCarryOver: Boolean = false) {
-        com.goalarchive.app.services.RoutineTimerForegroundService.startTimer(
-            context = getApplication(),
-            routineId = item.id,
-            title = item.title,
-            targetDate = targetDate,
-            targetSeconds = item.targetMinutes * 60L,
-            isCarryOver = isCarryOver
-        )
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                repo.startRoutineTimerInternal(
+                    routineId = item.id,
+                    title = item.title,
+                    targetDate = targetDate,
+                    targetSeconds = item.targetMinutes * 60L,
+                    isCarryOver = isCarryOver
+                )
+            }
+            com.goalarchive.app.services.RoutineTimerForegroundService.startTimer(
+                context = getApplication(),
+                routineId = item.id,
+                title = item.title,
+                targetDate = targetDate,
+                targetSeconds = item.targetMinutes * 60L,
+                isCarryOver = isCarryOver
+            )
+        }
     }
 
     fun pauseResumeRoutineTimer() {
-        com.goalarchive.app.services.RoutineTimerForegroundService.togglePauseResume(getApplication())
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { repo.togglePauseRoutineTimerInternal() }
+        }
     }
 
     fun stopAndSaveRoutineTimer() {
-        com.goalarchive.app.services.RoutineTimerForegroundService.stopAndSave(getApplication())
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val savedMins = runCatching { repo.stopAndCommitRoutineTimerInternal() }.getOrDefault(0)
+            com.goalarchive.app.services.RoutineTimerForegroundService.stopServiceOnly(getApplication())
+            uiMessage.emit(
+                if (savedMins > 0) "✅ रूटीन समय सेव हो गया (${savedMins} मि.)"
+                else "✅ टाइमर रोक दिया गया"
+            )
+        }
     }
 
     fun saveRoutineSettings(committedMins: Int, sleepMins: Int, idleIntervalMins: Int) {

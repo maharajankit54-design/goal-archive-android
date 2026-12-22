@@ -28,6 +28,7 @@ fun CalendarReportScreen(
     onSelectDateAndOpenToday: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val report by vm.monthlyReport.collectAsState()
     val monthStr by vm.selectedMonth.collectAsState()
     val ym = runCatching { YearMonth.parse(monthStr) }.getOrElse { YearMonth.now() }
@@ -120,8 +121,24 @@ fun CalendarReportScreen(
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { ReportExporter.exportCsvAndShare(context, report) }) { Text("CSV Export") }
-                    FilledTonalButton(onClick = { ReportExporter.exportPdfAndShare(context, report) }) { Text("PDF Export") }
+                    Button(onClick = {
+                        scope.launch {
+                            runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    ReportExporter.exportCsvAndShare(context, report)
+                                }
+                            }.onFailure { vm.notifyUser("CSV एक्सपोर्ट विफल: ${it.localizedMessage ?: ""}") }
+                        }
+                    }) { Text("CSV Export") }
+                    FilledTonalButton(onClick = {
+                        scope.launch {
+                            runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    ReportExporter.exportPdfAndShare(context, report)
+                                }
+                            }.onFailure { vm.notifyUser("PDF एक्सपोर्ट विफल: ${it.localizedMessage ?: ""}") }
+                        }
+                    }) { Text("PDF Export") }
                 }
             }
         }

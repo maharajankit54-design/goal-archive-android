@@ -177,6 +177,16 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        fun checkpointOnly() {
+            synchronized(this) {
+                INSTANCE?.let { db ->
+                    runCatching {
+                        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
+                    }
+                }
+            }
+        }
+
         fun checkpointAndClose() {
             synchronized(this) {
                 INSTANCE?.let { db ->

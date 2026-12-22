@@ -21,7 +21,7 @@ data class BackupManifest(
 
 object BackupManager {
 
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 3
 
     fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -42,7 +42,7 @@ object BackupManager {
     }
 
     fun exportBackup(context: Context, destinationUri: Uri): Result<BackupManifest> = runCatching {
-        AppDatabase.checkpointAndClose()
+        AppDatabase.checkpointOnly()
         val dbFile = context.getDatabasePath(AppDatabase.DB_NAME)
         val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
         val hashes = mutableMapOf<String, String>()
@@ -94,19 +94,21 @@ object BackupManager {
             var manifestJson: JSONObject? = null
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
                 ZipInputStream(BufferedInputStream(input)).use { zis ->
-                    var entry: ZipEntry?
-                    while (zis.nextEntry.also { entry = it } != null) {
-                        val name = entry!!.name
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        val currentEntry = entry
+                        val name = currentEntry.name
                         if (!isSafeZipPath(tempDir, name)) error("असुरक्षित बैकअप पथ अवरुद्ध: $name")
                         val outFile = File(tempDir, name)
                         outFile.parentFile?.mkdirs()
-                        if (!entry!!.isDirectory) {
+                        if (!currentEntry.isDirectory) {
                             outFile.outputStream().use { zis.copyTo(it) }
                             if (name == "manifest.json") {
                                 manifestJson = JSONObject(outFile.readText(Charsets.UTF_8))
                             }
                         }
                         zis.closeEntry()
+                        entry = zis.nextEntry
                     }
                 }
             } ?: error("बैकअप फ़ाइल पढ़ी नहीं जा सकी")

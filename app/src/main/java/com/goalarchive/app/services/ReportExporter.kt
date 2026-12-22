@@ -75,12 +75,14 @@ object ReportExporter {
     }
 
     private fun shareFile(context: Context, file: File, mime: String) {
-        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "रिपोर्ट साझा करें").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
-        context.startActivity(Intent.createChooser(intent, "रिपोर्ट साझा करें").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

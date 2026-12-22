@@ -1,11 +1,15 @@
 package com.goalarchive.app.services
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.*
 import com.goalarchive.app.MainActivity
 import com.goalarchive.app.R
@@ -20,7 +24,15 @@ class IdleAccountabilityWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return@runCatching Result.success()
+        }
+
         val db = AppDatabase.getInstance(applicationContext)
         val settings = db.settingsDao().getSettingsOnce() ?: AppSettingsEntity()
         val activeTimer = db.routineDao().getActiveTimerOnce()
@@ -35,7 +47,7 @@ class IdleAccountabilityWorker(
             intervalMinutes = settings.idleCheckInIntervalMinutes,
             unansweredCount = settings.unansweredIdlePingCount
         )
-        if (!shouldFire) return Result.success()
+        if (!shouldFire) return@runCatching Result.success()
 
         // Increment anti-spam counter (stops after 2 unanswered pings)
         db.settingsDao().saveSettings(settings.copy(unansweredIdlePingCount = settings.unansweredIdlePingCount + 1))
@@ -64,8 +76,8 @@ class IdleAccountabilityWorker(
             .build()
 
         nm.notify(NOTIF_ID, notif)
-        return Result.success()
-    }
+        Result.success()
+    }.getOrElse { Result.success() }
 
     companion object {
         const val CHANNEL_ID = "idle_checkin_channel"
@@ -73,20 +85,22 @@ class IdleAccountabilityWorker(
         const val UNIQUE_WORK_NAME = "goal_archive_idle_checkin_work"
 
         fun schedule(context: Context, settings: AppSettingsEntity) {
-            val wm = WorkManager.getInstance(context)
-            val interval = settings.idleCheckInIntervalMinutes
-            if (interval <= 0) {
-                wm.cancelUniqueWork(UNIQUE_WORK_NAME)
-                return
+            runCatching {
+                val wm = WorkManager.getInstance(context)
+                val interval = settings.idleCheckInIntervalMinutes
+                if (interval <= 0) {
+                    wm.cancelUniqueWork(UNIQUE_WORK_NAME)
+                    return
+                }
+                val safeMinutes = interval.coerceAtLeast(30).toLong()
+                val req = PeriodicWorkRequestBuilder<IdleAccountabilityWorker>(safeMinutes, TimeUnit.MINUTES)
+                    .build()
+                wm.enqueueUniquePeriodicWork(
+                    UNIQUE_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.UPDATE,
+                    req
+                )
             }
-            val safeMinutes = interval.coerceAtLeast(30).toLong()
-            val req = PeriodicWorkRequestBuilder<IdleAccountabilityWorker>(safeMinutes, TimeUnit.MINUTES)
-                .build()
-            wm.enqueueUniquePeriodicWork(
-                UNIQUE_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                req
-            )
         }
     }
 }

@@ -1,6 +1,8 @@
 package com.goalarchive.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -115,17 +117,19 @@ fun RitualsScreen(vm: MainViewModel) {
         }
     }
 
-    if (customEntryRitual != null) {
+    customEntryRitual?.let { selectedRitual ->
         var countText by remember { mutableStateOf("") }
         var err by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { customEntryRitual = null },
-            title = { Text("${customEntryRitual!!.name} — जाप दर्ज करें") },
+            title = { Text("${selectedRitual.name} — जाप दर्ज करें") },
             text = {
                 OutlinedTextField(
                     value = countText,
                     onValueChange = { countText = it.filter(Char::isDigit); err = null },
                     label = { Text("वास्तविक जाप संख्या") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
                     isError = err != null,
                     supportingText = err?.let { { Text(it) } }
                 )
@@ -135,7 +139,7 @@ fun RitualsScreen(vm: MainViewModel) {
                     val v = countText.toIntOrNull()
                     if (v == null || v < 0) err = "कृपया सही संख्या लिखें"
                     else {
-                        val rId = customEntryRitual!!.id
+                        val rId = selectedRitual.id
                         customEntryRitual = null
                         scope.launch { vm.repo.logJap(rId, dateStr, v, 0) }
                     }
@@ -156,9 +160,9 @@ fun RitualsScreen(vm: MainViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("अनुष्ठान / मंत्र नाम") })
-                    OutlinedTextField(value = total, onValueChange = { total = it.filter(Char::isDigit) }, label = { Text("कुल लक्ष्य") })
-                    OutlinedTextField(value = daily, onValueChange = { daily = it.filter(Char::isDigit) }, label = { Text("दैनिक लक्ष्य") })
-                    OutlinedTextField(value = perMala, onValueChange = { perMala = it.filter(Char::isDigit) }, label = { Text("1 माला में जाप संख्या") })
+                    OutlinedTextField(value = total, onValueChange = { total = it.filter(Char::isDigit) }, label = { Text("कुल लक्ष्य") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = daily, onValueChange = { daily = it.filter(Char::isDigit) }, label = { Text("दैनिक लक्ष्य") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                    OutlinedTextField(value = perMala, onValueChange = { perMala = it.filter(Char::isDigit) }, label = { Text("1 माला में जाप संख्या") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
                 }
             },
             confirmButton = {

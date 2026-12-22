@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,7 @@ private val FOCUS_TAGS = listOf("ध्यान व साधना", "स्�
 @Composable
 fun FocusTimerScreen(vm: MainViewModel) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val tokens = LocalGoalArchiveTokens.current
     val categories by vm.timeCategories.collectAsState()
@@ -51,7 +53,11 @@ fun FocusTimerScreen(vm: MainViewModel) {
             if (remainingSeconds == 0) {
                 isRunning = false
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                vm.uiMessage.emit("फोकस सत्र पूर्ण हुआ! अब इसे 24h समय लॉग में सेव कर सकते हैं।")
+                runCatching {
+                    val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                    android.media.RingtoneManager.getRingtone(context, uri)?.play()
+                }
+                vm.uiMessage.emit("🔔 फोकस सत्र पूर्ण हुआ! अब इसे 24h समय लॉग में सेव कर सकते हैं।")
             }
         }
     }
@@ -156,23 +162,32 @@ fun FocusTimerScreen(vm: MainViewModel) {
                         FilledTonalButton(
                             onClick = {
                                 scope.launch {
-                                    val nowMins = LocalTime.now().hour * 60 + LocalTime.now().minute
-                                    val startMins = (nowMins - minsDone).coerceAtLeast(0)
-                                    val endMins = nowMins.coerceAtLeast(startMins + 1).coerceAtMost(1440)
-                                    val cat = categories.firstOrNull { it.name.contains("पूजा") || it.name.contains("स्वाध्याय") } ?: categories.firstOrNull()
-                                    if (cat != null) {
-                                        val res = vm.repo.addManualTimeEntry(
-                                            date = LocalDate.now().toString(),
-                                            categoryId = cat.id,
-                                            startMin = startMins,
-                                            endMin = endMins,
-                                            note = "फोकस सत्र: $selectedTag ($minsDone मि.)"
-                                        )
-                                        if (res.isSuccess) {
-                                            vm.uiMessage.emit("$minsDone मिनट 24h समय लॉग में सेव हुए ✓")
+                                    runCatching {
+                                        val nowMins = (LocalTime.now().hour * 60 + LocalTime.now().minute).coerceIn(1, 1440)
+                                        val startMins = (nowMins - minsDone).coerceAtLeast(0)
+                                        val endMins = nowMins.coerceAtLeast(startMins + 1).coerceAtMost(1440)
+                                        val cat = categories.firstOrNull { it.name.contains("पूजा") || it.name.contains("स्वाध्याय") } ?: categories.firstOrNull()
+                                        if (cat != null) {
+                                            val res = vm.repo.addManualTimeEntry(
+                                                date = LocalDate.now().toString(),
+                                                categoryId = cat.id,
+                                                startMin = startMins,
+                                                endMin = endMins,
+                                                note = "फोकस सत्र: $selectedTag ($minsDone मि.)",
+                                                attachAsSecondaryTagIfOverlap = true
+                                            )
+                                            if (res.isSuccess) {
+                                                isRunning = false
+                                                remainingSeconds = selectedMinutes * 60
+                                                vm.uiMessage.emit("✅ $minsDone मिनट 24h समय लॉग में सेव हुए")
+                                            } else {
+                                                vm.uiMessage.emit(res.exceptionOrNull()?.message ?: "समय सेव नहीं हो सका")
+                                            }
                                         } else {
-                                            vm.uiMessage.emit("इस समय पर पहले से प्रविष्टि मौजूद है")
+                                            vm.uiMessage.emit("कोई समय श्रेणी उपलब्ध नहीं है")
                                         }
+                                    }.onFailure {
+                                        vm.uiMessage.emit("सेव करने में त्रुटि: ${it.localizedMessage ?: "पुनः प्रयास करें"}")
                                     }
                                 }
                             },

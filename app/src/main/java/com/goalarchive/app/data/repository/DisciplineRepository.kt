@@ -390,7 +390,14 @@ class DisciplineRepository(private val context: Context) {
 
     suspend fun addRoutineItem(item: RoutineItemEntity): Long = db.routineDao().insertRoutine(item)
     suspend fun updateRoutineItem(item: RoutineItemEntity) = db.routineDao().updateRoutine(item.copy(updatedAt = System.currentTimeMillis()))
-    suspend fun deleteRoutineItem(item: RoutineItemEntity) = db.routineDao().deleteRoutine(item)
+    suspend fun deleteRoutineItem(item: RoutineItemEntity) {
+        val active = db.routineDao().getActiveTimerOnce()
+        if (active != null && active.routineItemId == item.id) {
+            db.routineDao().clearActiveTimer()
+            com.goalarchive.app.services.RoutineTimerForegroundService.stopServiceOnly(context)
+        }
+        db.routineDao().deleteRoutine(item)
+    }
 
     suspend fun toggleQuickTickRoutine(item: RoutineItemEntity, date: String, done: Boolean) {
         db.withTransaction {
@@ -430,8 +437,13 @@ class DisciplineRepository(private val context: Context) {
         targetSeconds: Long,
         isCarryOver: Boolean
     ) {
-        // Strict single-timer rule: commit any existing active timer first
+        if (routineId <= 0L) return
         val existingActive = db.routineDao().getActiveTimerOnce()
+        // If the exact same routine timer is already active and running, keep it without resetting
+        if (existingActive != null && existingActive.routineItemId == routineId && existingActive.targetDate == targetDate && existingActive.isCarryOverMode == isCarryOver) {
+            return
+        }
+        // Strict single-timer rule: commit any other existing active timer first
         if (existingActive != null) {
             stopAndCommitRoutineTimerInternal()
         }
@@ -447,7 +459,7 @@ class DisciplineRepository(private val context: Context) {
                 routineItemId = routineId,
                 routineTitle = title,
                 targetDate = targetDate,
-                targetSeconds = targetSeconds,
+                targetSeconds = targetSeconds.coerceAtLeast(60L),
                 isCarryOverMode = isCarryOver,
                 startedAtEpochMillis = System.currentTimeMillis(),
                 accumulatedSeconds = alreadyLoggedSec,
@@ -455,9 +467,11 @@ class DisciplineRepository(private val context: Context) {
             )
         )
         // Reset unanswered idle ping count when user starts working
-        val settings = db.settingsDao().getSettingsOnce()
-        if (settings != null && settings.unansweredIdlePingCount > 0) {
-            db.settingsDao().saveSettings(settings.copy(unansweredIdlePingCount = 0))
+        runCatching {
+            val settings = db.settingsDao().getSettingsOnce()
+            if (settings != null && settings.unansweredIdlePingCount > 0) {
+                db.settingsDao().saveSettings(settings.copy(unansweredIdlePingCount = 0))
+            }
         }
     }
 
@@ -474,97 +488,112 @@ class DisciplineRepository(private val context: Context) {
         return updated
     }
 
-    suspend fun stopAndCommitRoutineTimerInternal() {
-        val timer = db.routineDao().getActiveTimerOnce() ?: return
+    suspend fun stopAndCommitRoutineTimerInternal(): Int {
+        val timer = db.routineDao().getActiveTimerOnce() ?: return 0
         val now = System.currentTimeMillis()
         val sessionDelta = if (timer.isPaused) 0L else ((now - timer.startedAtEpochMillis) / 1000L).coerceAtLeast(0L)
-        val totalElapsedSec = timer.accumulatedSeconds + sessionDelta
+        val totalElapsedSec = (timer.accumulatedSeconds + sessionDelta).coerceAtLeast(0L)
+        var newlyAddedSec = sessionDelta
 
-        db.withTransaction {
-            val todayIso = java.time.LocalDate.now().toString()
-            val targetMins = (timer.targetSeconds / 60L).toInt().coerceAtLeast(1)
-            val existing = db.routineDao().getLogOnce(timer.routineItemId, timer.targetDate)
+        runCatching {
+            db.withTransaction {
+                val itemExists = db.routineDao().getRoutineById(timer.routineItemId) != null
+                if (itemExists) {
+                    val todayIso = java.time.LocalDate.now().toString()
+                    val targetMins = (timer.targetSeconds / 60L).toInt().coerceAtLeast(1)
+                    val existing = db.routineDao().getLogOnce(timer.routineItemId, timer.targetDate)
+                    val prevSec = if (timer.isCarryOverMode) {
+                        (existing?.actualSeconds ?: 0L) + (existing?.carryOverCompletedSeconds ?: 0L)
+                    } else {
+                        existing?.actualSeconds ?: 0L
+                    }
+                    newlyAddedSec = (totalElapsedSec - prevSec).coerceAtLeast(sessionDelta).coerceAtLeast(0L)
 
-            if (timer.isCarryOverMode) {
-                val baseActual = existing?.actualSeconds ?: 0L
-                val recoveredTotal = (totalElapsedSec - baseActual).coerceAtLeast(0L)
-                val newCombined = baseActual + recoveredTotal
-                val status = if (newCombined >= timer.targetSeconds) "COMPLETED" else if (newCombined > 0) "PARTIAL" else "PENDING"
-                if (existing != null) {
-                    db.routineDao().upsertLog(
-                        existing.copy(
-                            carryOverCompletedSeconds = recoveredTotal,
-                            status = status,
-                            updatedAt = now
-                        )
-                    )
-                } else {
-                    db.routineDao().upsertLog(
-                        RoutineDailyLogEntity(
-                            routineItemId = timer.routineItemId,
-                            date = timer.targetDate,
-                            targetMinutesSnapshot = targetMins,
-                            actualSeconds = 0L,
-                            carryOverCompletedSeconds = recoveredTotal,
-                            status = status,
-                            updatedAt = now
-                        )
-                    )
+                    if (timer.isCarryOverMode) {
+                        val baseActual = existing?.actualSeconds ?: 0L
+                        val recoveredTotal = (totalElapsedSec - baseActual).coerceAtLeast(0L)
+                        val newCombined = baseActual + recoveredTotal
+                        val status = if (newCombined >= timer.targetSeconds) "COMPLETED" else if (newCombined > 0) "PARTIAL" else "PENDING"
+                        if (existing != null) {
+                            db.routineDao().upsertLog(
+                                existing.copy(
+                                    carryOverCompletedSeconds = recoveredTotal,
+                                    status = status,
+                                    updatedAt = now
+                                )
+                            )
+                        } else {
+                            db.routineDao().upsertLog(
+                                RoutineDailyLogEntity(
+                                    routineItemId = timer.routineItemId,
+                                    date = timer.targetDate,
+                                    targetMinutesSnapshot = targetMins,
+                                    actualSeconds = 0L,
+                                    carryOverCompletedSeconds = recoveredTotal,
+                                    status = status,
+                                    updatedAt = now
+                                )
+                            )
+                        }
+                        // Also credit recovered seconds as today's Extra Bonus!
+                        val todayExisting = db.routineDao().getLogOnce(timer.routineItemId, todayIso)
+                        if (todayExisting != null) {
+                            db.routineDao().upsertLog(
+                                todayExisting.copy(bonusSeconds = todayExisting.bonusSeconds + newlyAddedSec, updatedAt = now)
+                            )
+                        } else {
+                            db.routineDao().upsertLog(
+                                RoutineDailyLogEntity(
+                                    routineItemId = timer.routineItemId,
+                                    date = todayIso,
+                                    targetMinutesSnapshot = targetMins,
+                                    actualSeconds = 0L,
+                                    bonusSeconds = newlyAddedSec,
+                                    status = "PENDING",
+                                    updatedAt = now
+                                )
+                            )
+                        }
+                    } else {
+                        val overtimeBonus = (totalElapsedSec - timer.targetSeconds).coerceAtLeast(0L)
+                        val status = when {
+                            totalElapsedSec >= timer.targetSeconds -> "COMPLETED"
+                            totalElapsedSec > 0L -> "PARTIAL"
+                            else -> "PENDING"
+                        }
+                        if (existing != null) {
+                            db.routineDao().upsertLog(
+                                existing.copy(
+                                    actualSeconds = totalElapsedSec,
+                                    bonusSeconds = existing.bonusSeconds.coerceAtLeast(overtimeBonus),
+                                    status = status,
+                                    updatedAt = now
+                                )
+                            )
+                        } else {
+                            db.routineDao().upsertLog(
+                                RoutineDailyLogEntity(
+                                    routineItemId = timer.routineItemId,
+                                    date = timer.targetDate,
+                                    targetMinutesSnapshot = targetMins,
+                                    actualSeconds = totalElapsedSec,
+                                    bonusSeconds = overtimeBonus,
+                                    status = status,
+                                    updatedAt = now
+                                )
+                            )
+                        }
+                    }
                 }
-                // Also credit recovered seconds as today's Extra Bonus!
-                val todayExisting = db.routineDao().getLogOnce(timer.routineItemId, todayIso)
-                if (todayExisting != null) {
-                    db.routineDao().upsertLog(
-                        todayExisting.copy(bonusSeconds = todayExisting.bonusSeconds + sessionDelta, updatedAt = now)
-                    )
-                } else {
-                    db.routineDao().upsertLog(
-                        RoutineDailyLogEntity(
-                            routineItemId = timer.routineItemId,
-                            date = todayIso,
-                            targetMinutesSnapshot = targetMins,
-                            actualSeconds = 0L,
-                            bonusSeconds = sessionDelta,
-                            status = "PENDING",
-                            updatedAt = now
-                        )
-                    )
-                }
-            } else {
-                val overtimeBonus = (totalElapsedSec - timer.targetSeconds).coerceAtLeast(0L)
-                val status = when {
-                    totalElapsedSec >= timer.targetSeconds -> "COMPLETED"
-                    totalElapsedSec > 0L -> "PARTIAL"
-                    else -> "PENDING"
-                }
-                if (existing != null) {
-                    db.routineDao().upsertLog(
-                        existing.copy(
-                            actualSeconds = totalElapsedSec,
-                            bonusSeconds = existing.bonusSeconds.coerceAtLeast(overtimeBonus),
-                            status = status,
-                            updatedAt = now
-                        )
-                    )
-                } else {
-                    db.routineDao().upsertLog(
-                        RoutineDailyLogEntity(
-                            routineItemId = timer.routineItemId,
-                            date = timer.targetDate,
-                            targetMinutesSnapshot = targetMins,
-                            actualSeconds = totalElapsedSec,
-                            bonusSeconds = overtimeBonus,
-                            status = status,
-                            updatedAt = now
-                        )
-                    )
-                }
+                db.routineDao().clearActiveTimer()
             }
-            db.routineDao().clearActiveTimer()
+        }.onFailure {
+            // Even if transaction fails, always clear stuck active timer so user is never blocked
+            runCatching { db.routineDao().clearActiveTimer() }
         }
 
-        // Auto-sync session minutes to 24-hour Time Chart (best effort, non-blocking)
-        val sessionMins = ((sessionDelta + 30L) / 60L).toInt()
+        // Auto-sync newly completed session minutes to 24-hour Time Chart (best effort, never crashes)
+        val sessionMins = ((newlyAddedSec + 30L) / 60L).toInt()
         if (sessionMins >= 1) {
             runCatching {
                 val nowTime = java.time.LocalTime.now()
@@ -578,11 +607,13 @@ class DisciplineRepository(private val context: Context) {
                         categoryId = cat.id,
                         startMin = startMin,
                         endMin = endMin,
-                        note = "डेली रूटीन: ${timer.routineTitle} (${sessionMins} मि.)"
+                        note = "डेली रूटीन: ${timer.routineTitle} (${sessionMins} मि.)",
+                        attachAsSecondaryTagIfOverlap = true
                     )
                 }
             }
         }
+        return ((totalElapsedSec + 30L) / 60L).toInt()
     }
 
     suspend fun logIdleActivity(date: String, durationMinutes: Int, tag: String, note: String = "") {

@@ -111,6 +111,7 @@ fun SettingsScreen(vm: MainViewModel) {
     val tokens = LocalGoalArchiveTokens.current
     val settings by vm.settings.collectAsState()
     val activeTimer by vm.activeTimer.collectAsState()
+    val activeRoutineTimer by vm.activeRoutineTimer.collectAsState()
     val s = settings ?: return
 
     var repoOwner by remember(s.githubRepoOwner) { mutableStateOf(s.githubRepoOwner) }
@@ -126,7 +127,9 @@ fun SettingsScreen(vm: MainViewModel) {
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                BackupManager.exportBackup(context, uri)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    BackupManager.exportBackup(context, uri)
+                }
                     .onSuccess { vm.notifyUser("बैकअप सफलतापूर्वक सहेजा गया (${it.fileHashes.size} फ़ाइलें)") }
                     .onFailure { vm.notifyUser("बैकअप त्रुटि: ${it.message}") }
             }
@@ -137,7 +140,7 @@ fun SettingsScreen(vm: MainViewModel) {
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            if (activeTimer != null) vm.notifyUser("रीस्टोर से पहले कृपया सक्रिय टाइमर बंद करें।")
+            if (activeTimer != null || activeRoutineTimer != null) vm.notifyUser("रीस्टोर से पहले कृपया सक्रिय टाइमर बंद करें।")
             else pendingRestoreUri = uri
         }
     }
@@ -283,9 +286,9 @@ fun SettingsScreen(vm: MainViewModel) {
                     }
                     null -> {}
                 }
-                if (downloadProgress != null) {
+                downloadProgress?.let { prog ->
                     Spacer(Modifier.height(6.dp))
-                    LinearProgressIndicator(progress = { downloadProgress!! }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -319,18 +322,20 @@ fun SettingsScreen(vm: MainViewModel) {
         }
     }
 
-    if (pendingRestoreUri != null) {
+    pendingRestoreUri?.let { restoreUri ->
         AlertDialog(
             onDismissRequest = { pendingRestoreUri = null },
             title = { Text("बैकअप रीस्टोर की पुष्टि") },
             text = { Text("वर्तमान डेटा का सुरक्षा बैकअप लेने के बाद चुना गया बैकअप रीस्टोर किया जाएगा। क्या आप आगे बढ़ना चाहते हैं?") },
             confirmButton = {
                 Button(onClick = {
-                    val uri = pendingRestoreUri!!
+                    val uri = restoreUri
                     pendingRestoreUri = null
                     scope.launch {
-                        BackupManager.restoreBackup(context, uri)
-                            .onSuccess { vm.notifyUser("बैकअप रीस्टोर सफल रहा!") }
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            BackupManager.restoreBackup(context, uri)
+                        }
+                            .onSuccess { vm.notifyUser("बैकअप रीस्टोर सफल रहा! नया डेटा लोड हो गया।") }
                             .onFailure { vm.notifyUser("रीस्टोर विफल: ${it.message}") }
                     }
                 }) { Text("हाँ, रीस्टोर करें") }

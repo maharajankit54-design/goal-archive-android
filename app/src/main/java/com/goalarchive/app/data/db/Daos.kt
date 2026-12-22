@@ -252,7 +252,7 @@ interface RoutineDao {
     @Query("SELECT * FROM routine_items WHERE id = :id LIMIT 1")
     suspend fun getRoutineById(id: Long): RoutineItemEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRoutine(item: RoutineItemEntity): Long
 
     @Update

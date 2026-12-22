@@ -22,7 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import com.goalarchive.app.domain.RoutineEngine
+import com.goalarchive.app.services.ReportExporter
 import com.goalarchive.app.ui.MainViewModel
 import com.goalarchive.app.ui.components.SectionCard
 import com.goalarchive.app.ui.components.StatPillTile
@@ -38,7 +40,9 @@ private val IDLE_TAGS = listOf("फालतू समय / Reels", "आरा�
 
 @Composable
 fun AnalyticsDashboardScreen(vm: MainViewModel) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val monthlyReport by vm.monthlyReport.collectAsState()
     val tokens = LocalGoalArchiveTokens.current
     val selectedDate by vm.selectedDate.collectAsState()
     val settings by vm.settings.collectAsState()
@@ -231,6 +235,32 @@ fun AnalyticsDashboardScreen(vm: MainViewModel) {
                         StatPillTile(RoutineEngine.formatMinutesToHrMin(breakdown.sleepMinutes), "नींद", tokens.accentGold, Modifier.weight(1f))
                         StatPillTile(RoutineEngine.formatMinutesToHrMin(breakdown.idleMinutes), "अन्य/फालतू", StatusMissedRed, Modifier.weight(1f))
                         StatPillTile(RoutineEngine.formatMinutesToHrMin(breakdown.unaccountedMinutes), "अज्ञात", StatusPendingAmber, Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            ReportExporter.exportCsvAndShare(context, monthlyReport)
+                                        }
+                                    }.onFailure { vm.notifyUser("CSV एक्सपोर्ट विफल") }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("CSV रिपोर्ट") }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                            ReportExporter.exportPdfAndShare(context, monthlyReport)
+                                        }
+                                    }.onFailure { vm.notifyUser("PDF एक्सपोर्ट विफल") }
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("PDF रिपोर्ट") }
                     }
                     if (idleLogsToday.isNotEmpty()) {
                         HorizontalDivider()

@@ -34,13 +34,16 @@ fun TimeLogScreen(vm: MainViewModel) {
     var pendingOverlapEntry by remember { mutableStateOf<Triple<Long, Int, Int>?>(null) }
 
     LaunchedEffect(activeTimer) {
-        while (activeTimer != null) {
-            val t = activeTimer!!
-            val ms = t.elapsedAccumulatedMillis + if (!t.isPaused) (System.currentTimeMillis() - t.startedAtEpochMillis).coerceAtLeast(0L) else 0L
-            elapsedSec = ms / 1000L
-            delay(1000)
+        val t = activeTimer
+        if (t == null) {
+            elapsedSec = 0L
+        } else {
+            while (true) {
+                val ms = t.elapsedAccumulatedMillis + if (!t.isPaused) (System.currentTimeMillis() - t.startedAtEpochMillis).coerceAtLeast(0L) else 0L
+                elapsedSec = ms / 1000L
+                delay(1000)
+            }
         }
-        elapsedSec = 0L
     }
 
     val loggedMinutes = TimeAccountingEngine.calculateDailyLoggedMinutes(
@@ -68,10 +71,11 @@ fun TimeLogScreen(vm: MainViewModel) {
 
         item {
             SectionCard {
-                Text("लाइव टाइमर", style = MaterialTheme.typography.titleMedium)
+                Text("त्वरित मैन्युअल समय जोड़ें", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
-                if (activeTimer != null) {
-                    val catName = catMap[activeTimer!!.categoryId]?.name ?: "गतिविधि"
+                val runningTimer = activeTimer
+                if (runningTimer != null) {
+                    val catName = catMap[runningTimer.categoryId]?.name ?: "गतिविधि"
                     val h = elapsedSec / 3600
                     val m = (elapsedSec % 3600) / 60
                     val s = elapsedSec % 60
@@ -80,18 +84,22 @@ fun TimeLogScreen(vm: MainViewModel) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = {
                             scope.launch {
-                                if (activeTimer!!.isPaused) vm.repo.resumeActiveTimer() else vm.repo.pauseActiveTimer()
+                                if (runningTimer.isPaused) vm.repo.resumeActiveTimer() else vm.repo.pauseActiveTimer()
                             }
                         }) {
-                            Icon(if (activeTimer!!.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = null)
+                            Icon(if (runningTimer.isPaused) Icons.Default.PlayArrow else Icons.Default.Pause, contentDescription = null)
                             Spacer(Modifier.width(4.dp))
-                            Text(if (activeTimer!!.isPaused) "जारी रखें" else "रोकें")
+                            Text(if (runningTimer.isPaused) "जारी रखें" else "रोकें")
                         }
                         Button(
                             onClick = {
                                 scope.launch {
-                                    val saved = vm.repo.stopAndSaveActiveTimer()
-                                    vm.notifyUser("${saved} मिनट सहेजे गए")
+                                    runCatching {
+                                        val saved = vm.repo.stopAndSaveActiveTimer()
+                                        vm.notifyUser("✅ ${saved} मिनट सहेजे गए")
+                                    }.onFailure {
+                                        vm.notifyUser("टाइमर सेव करने में त्रुटि हुई")
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -127,7 +135,9 @@ fun TimeLogScreen(vm: MainViewModel) {
                         }
                         FilledTonalButton(onClick = {
                             scope.launch {
+                                overlapWarning = null
                                 val start = entries.maxOfOrNull { it.endMinutesFromMidnight } ?: 0
+                                if (start >= 1440) { overlapWarning = "आज के पूरे 24 घंटे लॉग हो चुके हैं।"; return@launch }
                                 val end = (start + 15).coerceAtMost(1440)
                                 vm.repo.addManualTimeEntry(dateStr, selectedCategoryId, start, end).onFailure {
                                     if (it.message?.startsWith("OVERLAP") == true) pendingOverlapEntry = Triple(selectedCategoryId, start, end)
@@ -137,7 +147,9 @@ fun TimeLogScreen(vm: MainViewModel) {
                         }) { Text("+15 मि") }
                         FilledTonalButton(onClick = {
                             scope.launch {
+                                overlapWarning = null
                                 val start = entries.maxOfOrNull { it.endMinutesFromMidnight } ?: 0
+                                if (start >= 1440) { overlapWarning = "आज के पूरे 24 घंटे लॉग हो चुके हैं।"; return@launch }
                                 val end = (start + 30).coerceAtMost(1440)
                                 vm.repo.addManualTimeEntry(dateStr, selectedCategoryId, start, end).onFailure {
                                     if (it.message?.startsWith("OVERLAP") == true) pendingOverlapEntry = Triple(selectedCategoryId, start, end)
@@ -150,16 +162,16 @@ fun TimeLogScreen(vm: MainViewModel) {
             }
         }
 
-        if (overlapWarning != null) {
+        overlapWarning?.let { warnText ->
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Text(overlapWarning!!, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(warnText, modifier = Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                 }
             }
         }
 
         item { Text("आज की प्रविष्टियाँ", style = MaterialTheme.typography.titleMedium) }
-        items(entries) { entry ->
+        items(entries, key = { it.id }) { entry ->
             SectionCard {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -186,8 +198,8 @@ fun TimeLogScreen(vm: MainViewModel) {
         }
     }
 
-    if (pendingOverlapEntry != null) {
-        val (catId, sMin, eMin) = pendingOverlapEntry!!
+    pendingOverlapEntry?.let { entryTriple ->
+        val (catId, sMin, eMin) = entryTriple
         AlertDialog(
             onDismissRequest = { pendingOverlapEntry = null },
             title = { Text("समय टकराव (Overlap)") },

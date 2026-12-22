@@ -180,11 +180,19 @@ class ReminderWorker(
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            val pendingResult = goAsync()
             CoroutineScope(Dispatchers.IO).launch {
-                val db = AppDatabase.getInstance(context)
-                val settings = db.settingsDao().getSettingsOnce()
-                if (settings != null) {
-                    ReminderScheduler.scheduleAll(context, settings)
+                try {
+                    runCatching {
+                        val db = AppDatabase.getInstance(context.applicationContext)
+                        val settings = db.settingsDao().getSettingsOnce()
+                        if (settings != null) {
+                            ReminderScheduler.scheduleAll(context.applicationContext, settings)
+                            IdleAccountabilityWorker.schedule(context.applicationContext, settings)
+                        }
+                    }
+                } finally {
+                    pendingResult.finish()
                 }
             }
         }
