@@ -116,9 +116,10 @@ fun MainAppShell(vm: MainViewModel) {
         }
     }
 
-    // Ultra-Clean 4-Tab Bottom Navigation
+    // Clean 5-Tab Bottom Navigation
     val bottomItems = listOf(
         Triple("today", "आज", Icons.Default.Today),
+        Triple("pending", "काम", Icons.Default.Checklist),
         Triple("routine", "रूटीन", Icons.Default.Timer),
         Triple("sadhana", "साधना", Icons.Default.AutoAwesome),
         Triple("analytics", "विश्लेषण", Icons.Default.Assessment)
@@ -241,11 +242,13 @@ fun MainAppShell(vm: MainViewModel) {
                         vm = vm,
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onOpenSearch = { showGlobalSearch = true },
+                        onOpenPending = { navigateTo("pending") },
                         onOpenRoutine = { navigateTo("routine") },
                         onOpenSadhana = { navigateTo("sadhana") },
                         onOpenAnalytics = { navigateTo("analytics") }
                     )
                 }
+                composable("pending") { PendingWorkScreen(vm) }
                 composable("routine") { DailyRoutineScreen(vm) }
                 composable("sadhana") { SadhanaAndGoalsHubScreen(vm, selectedTab = sadhanaTab, onSelectTab = { sadhanaTab = it }) }
                 composable("analytics") { AnalyticsDashboardScreen(vm) }
@@ -317,7 +320,7 @@ fun GlobalSearchDialog(
                             TextButton(onClick = { onNavigate("sadhana_goals") }) { Text("लक्ष्य: ${g.title}") }
                         }
                         matchedTasks.forEach { t ->
-                            TextButton(onClick = { onNavigate("today") }) { Text("कार्य: ${t.title}") }
+                            TextButton(onClick = { onNavigate("pending") }) { Text("कार्य: ${t.title}") }
                         }
                         matchedRituals.forEach { r ->
                             TextButton(onClick = { onNavigate("sadhana_jap") }) { Text("जप: ${r.name}") }

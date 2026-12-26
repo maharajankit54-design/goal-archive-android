@@ -40,6 +40,7 @@ fun TodayScreen(
     vm: MainViewModel,
     onOpenDrawer: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
+    onOpenPending: () -> Unit = {},
     onOpenRoutine: () -> Unit,
     onOpenSadhana: () -> Unit,
     onOpenAnalytics: () -> Unit
@@ -350,63 +351,48 @@ fun TodayScreen(
                 }
             }
 
-            // 8. Today's Special Tasks
+            // 8. Pending Work Quick Checklist (Synced with "काम" Tab)
+            val pendingWorkItems = tasks.filter { it.endDate.isNullOrBlank() }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("आज के विशेष कार्य (${tasks.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { showAddTaskDialog = true }) { Text("+ जोड़ें") }
+                    Text("पेंडिंग काम (${pendingWorkItems.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row {
+                        TextButton(onClick = { showAddTaskDialog = true }) { Text("+ लिखें") }
+                        TextButton(onClick = onOpenPending) { Text("सभी →") }
+                    }
                 }
             }
 
-            if (tasks.isEmpty()) {
+            if (pendingWorkItems.isEmpty()) {
                 item {
                     SectionCard {
-                        Text("आज का कोई विशेष कार्य नहीं। '+' दबाकर नया कार्य जोड़ें।", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("कोई पेंडिंग काम नहीं। '+' दबाकर कुंडली, मुहूर्त या बाज़ार का काम लिखें।", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             } else {
-                items(tasks, key = { "home_task_${it.id}" }) { task ->
-                    val status = TaskStatus.fromString(taskLogById[task.id]?.status)
-                    SectionCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(task.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                StatusBadge(status)
+                items(pendingWorkItems.take(5), key = { "home_task_${it.id}" }) { task ->
+                    PendingWorkRowCard(
+                        task = task,
+                        isDone = false,
+                        onToggle = {
+                            val today = LocalDate.now().toString()
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            vm.safeDbAction(successMsg = "✅ पूर्ण: ${task.title}") {
+                                vm.repo.updateTask(task.copy(endDate = today))
+                                vm.repo.setTaskStatus(task.id, today, TaskStatus.OK)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                QuickStatusButtons(current = status) { newSt ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    scope.launch { vm.repo.setTaskStatus(task.id, selectedDate, newSt) }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val tomorrow = runCatching { LocalDate.parse(selectedDate).plusDays(1).toString() }.getOrElse { LocalDate.now().plusDays(1).toString() }
-                                            vm.repo.updateTask(task.copy(startDate = tomorrow))
-                                            vm.uiMessage.emit("'${task.title}' कल ($tomorrow) पर शिफ्ट किया गया")
-                                        }
-                                    },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Default.FastForward, contentDescription = "कल पर टालें", modifier = Modifier.size(18.dp), tint = tokens.accentGold)
-                                }
-                                IconButton(onClick = { editingTask = task }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Edit, contentDescription = "संपादित करें", modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { scope.launch { vm.repo.deleteTask(task) } }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "हटाएं", modifier = Modifier.size(18.dp), tint = StatusMissedRed)
-                                }
+                        },
+                        onEdit = { editingTask = task },
+                        onDelete = {
+                            vm.safeDbAction(successMsg = "काम हटाया गया") {
+                                vm.repo.deleteTask(task)
                             }
                         }
-                    }
+                    )
                 }
             }
         }
